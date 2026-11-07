@@ -99,19 +99,14 @@ async fn translate(param: &RequestParameter) -> Result<Value> {
     }
 
     let conf = crate::Config::get();
-    let api_key = conf.app.app.openai_api_key.clone().unwrap_or_default();
-    let base_url = conf
-        .app
-        .app
-        .openai_base_url
+    // 字幕翻译属于文本类调用：走 [models.text] 角色配置（回退 [app] 全局设置）
+    let endpoint = soma_feature::llm::resolve_text_model(None, &conf.app);
+    let api_key = endpoint.api_key;
+    let base_url = endpoint
+        .base_url
         .clone()
         .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-    let model = conf
-        .app
-        .app
-        .openai_model_name
-        .clone()
-        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+    let model = endpoint.model;
 
     if api_key.is_empty() {
         return Err(error!("LLM API Key 未配置"));
@@ -153,19 +148,14 @@ async fn correct(param: &RequestParameter) -> Result<Value> {
     }
 
     let conf = crate::Config::get();
-    let api_key = conf.app.app.openai_api_key.clone().unwrap_or_default();
-    let base_url = conf
-        .app
-        .app
-        .openai_base_url
+    // 文本类调用：走 [models.text] 角色配置（回退 [app] 全局设置）
+    let endpoint = soma_feature::llm::resolve_text_model(None, &conf.app);
+    let api_key = endpoint.api_key;
+    let base_url = endpoint
+        .base_url
         .clone()
         .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-    let model = conf
-        .app
-        .app
-        .openai_model_name
-        .clone()
-        .unwrap_or_else(|| "gpt-4o-mini".to_string());
+    let model = endpoint.model;
 
     if api_key.is_empty() {
         return Err(error!("LLM API Key 未配置"));

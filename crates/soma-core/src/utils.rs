@@ -94,6 +94,22 @@ pub fn tasks_dir() -> PathBuf {
     storage_dir("tasks", true)
 }
 
+/// 将 storage 内的本机绝对路径转为 `storage/...` 相对形式
+///
+/// 任务记录中保存的是本机绝对路径，直接经 API 输出会泄露机器目录结构，
+/// 且前端无法据此拼接静态资源 URL；统一转为 `storage/...` 形式
+/// （前端 getStaticUrl 可识别该前缀）。不在 storage 下的路径原样返回。
+pub fn to_storage_relative(path: &str) -> String {
+    if path.is_empty() {
+        return String::new();
+    }
+    let base = storage_base();
+    if let Ok(rel) = std::path::Path::new(path).strip_prefix(&base) {
+        return format!("storage/{}", rel.to_string_lossy());
+    }
+    path.to_string()
+}
+
 /// 获取资源目录路径（resource/{sub_dir}）
 ///
 /// 与 storage_dir 不同，resource 目录不会自动创建

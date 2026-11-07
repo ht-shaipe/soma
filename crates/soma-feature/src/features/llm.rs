@@ -81,7 +81,7 @@ impl TypedFeature for LlmIntentFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmIntentOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let language = input.language.clone().unwrap_or_default();
         let aspect_ratio = input.aspect_ratio.clone().unwrap_or_else(|| "9:16".into());
         let intent = retry(3, || {
@@ -155,7 +155,7 @@ impl TypedFeature for LlmScriptFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmScriptOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let language = input.language.clone().unwrap_or_default();
         let paragraph_number = input.paragraph_number.unwrap_or(1).clamp(1, 10);
         let prompt = input.script_prompt.clone().unwrap_or_default();
@@ -234,7 +234,7 @@ impl TypedFeature for LlmStoryboardFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmStoryboardOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let clip_duration = input.clip_duration.unwrap_or(4);
 
         // 用户指定的视觉关键词作为提示词约束注入意图
@@ -316,7 +316,7 @@ impl TypedFeature for LlmNarrationFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmNarrationOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let style = input.style.clone().unwrap_or_default();
         let mood = input.mood.clone().unwrap_or_default();
         let language = input.language.clone().unwrap_or_default();
@@ -383,7 +383,7 @@ impl TypedFeature for LlmTermsFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmTermsOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let amount = input.amount.unwrap_or(5) as usize;
         let terms = crate::runtime::block_on_async(llm::generate_terms(
             provider,
@@ -440,7 +440,7 @@ impl TypedFeature for LlmSocialFeature {
         _progress: &dyn ProgressReporter,
     ) -> Result<LlmSocialOutput, SomaError> {
         let conf = ctx.config();
-        let provider = conf.app.llm_provider.as_deref().unwrap_or("openai");
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
         let platform = input.platform.as_deref().unwrap_or("");
         let metadata = crate::runtime::block_on_async(llm::generate_social_metadata(
             provider,
@@ -450,5 +450,100 @@ impl TypedFeature for LlmSocialFeature {
             conf,
         ))??;
         Ok(LlmSocialOutput { metadata })
+    }
+}
+
+/// llm.mix_narration 入参中的单个片段上下文
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MixNarrationClip {
+    /// 片段编号（从 1 开始）
+    pub clip_id: u32,
+    /// 源视频显示名
+    pub source_name: String,
+    /// 片段时长（秒）
+    #[serde(default)]
+    pub duration: Option<f64>,
+    /// 用户对该片段的可选描述
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// llm.mix_narration 入参
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LlmMixNarrationInput {
+    /// 混剪主题
+    pub subject: String,
+    /// 语言代码，空表示中文
+    #[serde(default)]
+    pub language: Option<String>,
+    /// 片段清单
+    pub clips: Vec<MixNarrationClip>,
+}
+
+/// llm.mix_narration 出参中的单条旁白
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct MixNarrationItem {
+    /// 片段编号
+    pub clip_id: u32,
+    /// 该片段的旁白介绍词
+    pub narration: String,
+}
+
+/// llm.mix_narration 出参
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
+pub struct LlmMixNarrationOutput {
+    /// 逐片段旁白介绍词
+    pub items: Vec<MixNarrationItem>,
+}
+
+/// 混剪片段旁白生成：LLM 为每个片段撰写一句口语化介绍词
+pub struct LlmMixNarrationFeature;
+
+impl TypedFeature for LlmMixNarrationFeature {
+    type Input = LlmMixNarrationInput;
+    type Output = LlmMixNarrationOutput;
+
+    fn meta(&self) -> FeatureMeta {
+        FeatureMeta {
+            id: "llm.mix_narration".into(),
+            name: "混剪旁白".into(),
+            description: "LLM 为混剪视频的每个片段生成一句口语化介绍词".into(),
+            kind: FeatureKind::Llm,
+        }
+    }
+
+    fn run(
+        &self,
+        ctx: &mut FeatureContext,
+        input: LlmMixNarrationInput,
+        _progress: &dyn ProgressReporter,
+    ) -> Result<LlmMixNarrationOutput, SomaError> {
+        let conf = ctx.config();
+        let provider = ""; // 空提示：走 [models.text] 角色配置解析
+        let language = input.language.clone().unwrap_or_default();
+
+        let clips: Vec<llm::MixClipContext> = input
+            .clips
+            .iter()
+            .map(|c| llm::MixClipContext {
+                clip_id: c.clip_id,
+                source_name: c.source_name.clone(),
+                duration: c.duration.unwrap_or(0.0),
+                description: c.description.clone(),
+            })
+            .collect();
+
+        let items = retry(3, || {
+            let fut =
+                llm::generate_mix_narration(provider, &input.subject, &language, &clips, conf);
+            block_on_async(fut)?
+        })?;
+
+        Ok(LlmMixNarrationOutput {
+            items: items
+                .into_iter()
+                .map(|(clip_id, narration)| MixNarrationItem { clip_id, narration })
+                .collect(),
+        })
     }
 }

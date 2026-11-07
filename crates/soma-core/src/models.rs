@@ -205,6 +205,8 @@ pub struct VideoParams {
     pub video_concat_mode: Option<String>,
     /// 转场模式，"none"/"shuffle"/"FadeIn" 等
     pub video_transition_mode: Option<String>,
+    /// 转场特效时长（秒），默认 1.0，clamp [0.1, 3.0]
+    pub video_transition_duration: Option<f32>,
     /// 单个素材片段时长（秒）
     pub video_clip_duration: Option<u32>,
     /// 是否按脚本段落匹配素材（而非随机匹配）
@@ -362,6 +364,11 @@ impl VideoParams {
     /// 获取 FFmpeg 合成线程数，默认 2
     pub fn get_n_threads(&self) -> u32 {
         self.n_threads.unwrap_or(2)
+    }
+
+    /// 获取转场特效时长（秒），默认 1.0（与历史行为一致），clamp [0.1, 3.0]
+    pub fn get_video_transition_duration(&self) -> f32 {
+        self.video_transition_duration.unwrap_or(1.0).clamp(0.1, 3.0)
     }
 
     /// 获取视频编码器名称，为空时返回 None（由调用方决定回退策略）
@@ -1208,6 +1215,188 @@ impl ImageStoryTaskInfo {
             params,
             state: status.as_i32(),
             progress: 0,
+            video_path: None,
+            error_message: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// 更新任务状态和/或进度，同时刷新 updated_at 时间戳
+    pub fn update(&mut self, state: Option<i32>, progress: Option<u32>) {
+        if let Some(s) = state {
+            self.state = s;
+        }
+        if let Some(p) = progress {
+            self.progress = p;
+        }
+        self.updated_at = Utc::now();
+    }
+
+    /// 判断任务是否已失败
+    pub fn is_failed(&self) -> bool {
+        self.state == TaskStatus::Failed.as_i32()
+    }
+
+    /// 判断任务是否已完成
+    pub fn is_completed(&self) -> bool {
+        self.state == TaskStatus::Completed.as_i32()
+    }
+}
+
+// ===== 视频混剪（video mix）=====
+
+/// 混剪输入的单个源视频
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MixSource {
+    /// 源视频文件绝对路径
+    pub path: String,
+    /// 源视频显示名（默认取文件名，LLM 生成介绍词时作为上下文）
+    pub name: String,
+    /// 用户可选填的简介（LLM 生成时作为上下文；LLM 不可用时直接作为该片段旁白）
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// 混剪片段计划中的一个片段（由均匀采样计算得出，回写任务供展示与断点续跑）
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct MixClipPlan {
+    /// 片段编号（从 1 开始）
+    pub clip_id: u32,
+    /// 源视频文件绝对路径
+    pub source_path: String,
+    /// 源视频显示名
+    pub source_name: String,
+    /// 截取起点（秒）
+    pub start: f64,
+    /// 片段时长（秒）
+    pub duration: f64,
+    /// 该片段的旁白文案（流水线第 3 步填充）
+    #[serde(default)]
+    pub narration: Option<String>,
+}
+
+/// 视频混剪任务参数
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct VideoMixParams {
+    /// 混剪主题（LLM 生成介绍词的上下文）
+    pub mix_subject: String,
+    /// 源视频列表
+    pub sources: Vec<MixSource>,
+    /// 成片目标时长（秒），解说文章长度与片段数量按它控制，默认 60
+    #[serde(default)]
+    pub target_duration: Option<u32>,
+    /// 单个片段时长（秒），默认 5
+    #[serde(default)]
+    pub clip_duration: Option<u32>,
+    /// 每个源视频抽取的片段数（1~5），默认 1
+    #[serde(default)]
+    pub clips_per_source: Option<u32>,
+    /// 画面宽高比，如 "16:9"、"9:16"、"1:1"，默认 "16:9"
+    #[serde(default)]
+    pub video_aspect: Option<String>,
+    /// TTS 语音名称，默认 "zh-CN-XiaoxiaoNeural"（Edge TTS）
+    #[serde(default)]
+    pub voice_name: Option<String>,
+    /// 是否启用字幕叠加，默认 true
+    #[serde(default)]
+    pub subtitle_enabled: Option<bool>,
+    /// 字幕位置，"top"/"bottom"/"custom"
+    #[serde(default)]
+    pub subtitle_position: Option<String>,
+    /// 背景音乐类型，如 "random"、"none"
+    #[serde(default)]
+    pub bgm_type: Option<String>,
+    /// 自定义背景音乐文件路径
+    #[serde(default)]
+    pub bgm_file: Option<String>,
+    /// 背景音乐音量（0.0~1.0）
+    #[serde(default)]
+    pub bgm_volume: Option<f32>,
+    /// 视频编码器名称
+    #[serde(default)]
+    pub video_encoder: Option<String>,
+}
+
+impl VideoMixParams {
+    /// 获取成片目标时长（秒），默认 60，限制在 15~600
+    pub fn get_target_duration(&self) -> u32 {
+        self.target_duration.unwrap_or(60).clamp(15, 600)
+    }
+
+    /// 获取单个片段时长（秒），默认 5
+    pub fn get_clip_duration(&self) -> u32 {
+        self.clip_duration.unwrap_or(5)
+    }
+
+    /// 获取每个源视频的抽取片段数（1~5），默认 1
+    pub fn get_clips_per_source(&self) -> u32 {
+        self.clips_per_source.unwrap_or(1).clamp(1, 5)
+    }
+
+    /// 获取视频宽高比，无法识别时默认横屏 16:9
+    pub fn get_video_aspect(&self) -> VideoAspect {
+        self.video_aspect
+            .as_deref()
+            .and_then(VideoAspect::from_str)
+            .unwrap_or(VideoAspect::Landscape)
+    }
+
+    /// 获取 TTS 语音名称，默认 "zh-CN-XiaoxiaoNeural"
+    pub fn get_voice_name(&self) -> &str {
+        self.voice_name.as_deref().unwrap_or("zh-CN-XiaoxiaoNeural")
+    }
+
+    /// 获取是否启用字幕，默认 true
+    pub fn get_subtitle_enabled(&self) -> bool {
+        self.subtitle_enabled.unwrap_or(true)
+    }
+
+    /// 获取背景音乐音量，默认 0.2
+    pub fn get_bgm_volume(&self) -> f32 {
+        self.bgm_volume.unwrap_or(0.2)
+    }
+}
+
+/// 视频混剪任务信息，记录单个混剪任务的完整生命周期数据
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VideoMixTaskInfo {
+    /// 任务唯一 ID
+    pub task_id: String,
+    /// 任务生成参数
+    pub params: VideoMixParams,
+    /// 当前任务状态码（对应 TaskStatus 的 i32 值）
+    pub state: i32,
+    /// 任务进度百分比（0~100）
+    pub progress: u32,
+    /// 片段计划（采样计算后回写；旁白生成后填充 narration）
+    #[serde(default)]
+    pub clip_plan: Option<Vec<MixClipPlan>>,
+    /// 生成的视频文件路径
+    pub video_path: Option<String>,
+    /// 错误信息（任务失败时填充）
+    pub error_message: Option<String>,
+    /// 任务创建时间（UTC）
+    pub created_at: DateTime<Utc>,
+    /// 任务最后更新时间（UTC）
+    pub updated_at: DateTime<Utc>,
+}
+
+impl VideoMixTaskInfo {
+    /// 创建新任务，初始状态为 Processing、进度 0
+    pub fn new(task_id: String, params: VideoMixParams) -> Self {
+        Self::with_status(task_id, params, TaskStatus::Processing)
+    }
+
+    /// 创建新任务，指定初始状态
+    pub fn with_status(task_id: String, params: VideoMixParams, status: TaskStatus) -> Self {
+        let now = Utc::now();
+        Self {
+            task_id,
+            params,
+            state: status.as_i32(),
+            progress: 0,
+            clip_plan: None,
             video_path: None,
             error_message: None,
             created_at: now,

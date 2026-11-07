@@ -62,6 +62,29 @@
 | **LiteLLM** | `litellm` | `oneapi_api_key` | gpt-4o-mini | https://github.com/BerriAI/litellm | 开源代理，100+ LLM |
 
 ### 自定义 OpenAI 兼容网关（openai_base_url）
+- `openai_vision_model_name`：视觉理解模型（视频混剪的关键帧内容审查需要；须为支持图像输入的模型，网关侧也要为该模型配置好路由）。
+  仅当视觉端点最终 provider 为 `openai` 时作为模型名回退；文本主力是 deepseek 等其他 provider 时，请在 `[models.vision]` 配置独立视觉端点
+
+### 按用途分离模型（[models.*]）
+
+文本、视觉、TTS 三类用途可分别指定 provider/api_key/base_url/model，逐字段覆盖、留空继承 `[app]` 全局设置：
+
+```toml
+[models.text]
+provider = "openai"        # 文本类：意图/脚本/旁白/解说文章/分段/字幕翻译
+model = "gpt-4o-mini"
+
+[models.vision]
+model = "glm-4v-flash"     # 视觉类：混剪关键帧审查（provider/key 留空继承文本模型）
+base_url = ""              # 也可指向独立的视觉网关
+
+[models.tts]
+voice = "zh-CN-XiaoxiaoNeural"   # 配音全局默认（任务内选择的音色优先）
+```
+
+- 视觉模型必须支持图像输入，且网关侧需为该模型配置好路由（混剪关键帧审查会把图片发给它）
+- 视觉角色一旦指定 `provider`，凭据/端点即以该 provider 的标准配置为基线（不会沿用文本模型的 key），`api_key`/`base_url` 仍可单独覆盖
+- TTS 引擎密钥仍在 `[azure]`/`[siliconflow]` 等各段配置；`[models.tts]` 只决定默认引擎与音色
 
 任意暴露 OpenAI `/v1/chat/completions` 接口的服务都可作为 LLM 提供商——
 本地推理网关（LM Studio / Ollama 的 OpenAI 兼容层）、OneAPI / new-api 自建站、
@@ -404,13 +427,15 @@ default_clone_model = "gpt_sovits"        # gpt_sovits / cosyvoice / fish_speech
 
 ### 长文案分段（`[digital_human.segment]` 段）
 
-超过单段上限的文案自动切句分段，逐段 TTS + 口播渲染后 FFmpeg 拼接（单段默认 ≤5 秒 / 25 字，重试 3 次）：
+超过上限的文案自动切句分段，逐段 TTS + 口播渲染后 FFmpeg 拼接，自动音画对齐（重试 3 次）。
+切句粒度由 `segment_max_chars` 控制（默认 25 字）；单段渲染上限为引擎硬编码 **150 帧 / 6 秒**，
+TTS 后超过 6 秒的音频会自动二次切分重新生成：
 
 ```toml
 [digital_human.segment]
-segment_max_duration = 5.0
-segment_max_chars = 25
-segment_retry_count = 3
+segment_max_duration = 5.0   # 预留字段，当前分段流程未使用（以 150 帧/6 秒渲染上限为准）
+segment_max_chars = 25       # 切句单段最大字符数
+segment_retry_count = 3      # 分段失败重试次数
 ```
 
 > 选型调研与部署实践详见 [docs/README.md](../docs/README.md)（数字人方案评估、EchoMimicV3 GPU 部署踩坑、长视频分段与音画同步等）。

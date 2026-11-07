@@ -230,16 +230,16 @@ impl HeyGemTrainer {
         };
 
         self.validate_train_video_duration(train_video_path)
-            .map_err(&cleanup)?;
+            .map_err(cleanup)?;
 
         self.split_silent_and_audio(train_video_path, &silent_path, &audio_path)
-            .map_err(&cleanup)?;
+            .map_err(cleanup)?;
 
-        let (ref_audio, ref_text) = self.call_train_api(&audio_path).map_err(&cleanup)?;
+        let (ref_audio, ref_text) = self.call_train_api(&audio_path).map_err(cleanup)?;
 
         self.asset_store
             .bind_asset(merchant_id, &silent_path, &ref_audio, &ref_text)
-            .map_err(&cleanup)?;
+            .map_err(cleanup)?;
 
         let asset = self.asset_store.get_asset(merchant_id)?;
         let _ = std::fs::remove_dir_all(&training_dir);

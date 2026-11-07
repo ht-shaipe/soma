@@ -6,7 +6,7 @@ use actix_multipart::Multipart;
 /// - list_cloned: 返回已克隆的语音列表
 /// - delete_cloned: 删除已克隆的语音
 /// - preview: 生成语音预览音频并返回
-use actix_web::{HttpRequest, HttpResponse};
+use actix_web::{web, HttpRequest, HttpResponse};
 use futures::StreamExt;
 use tube::{Result, Value};
 use tube_web::RequestParameter;
@@ -196,155 +196,22 @@ pub async fn preview_voice(req: HttpRequest) -> HttpResponse {
     let conf = Config::get();
     let tmp_dir = std::env::temp_dir().join("soma_voice_preview");
     std::fs::create_dir_all(&tmp_dir).ok();
-    let tmp_file = tmp_dir.join(format!("preview_{}.mp3", voice_name.replace(':', "_")));
+    // 文件名带请求级 uuid：按音色命名时并发同音色预览会互相覆盖/误删对方正在读取的文件
+    let tmp_file = tmp_dir.join(format!(
+        "preview_{}_{}.mp3",
+        voice_name.replace(':', "_"),
+        soma_core::utils::get_uuid()
+    ));
     let tmp_path = tmp_file.to_string_lossy().to_string();
 
-    let rt = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
+    // 同步阻塞的 block_on 不能直接在 Actix async worker 线程上调用
+    // （会 panic: "Cannot start a runtime from within a runtime"，导致连接被直接断开），
+    // 必须通过 web::block 移到独立线程执行
+    let result = match web::block(move || preview_synthesize(&conf, &voice_name, &text, &tmp_path))
+        .await
     {
         Ok(r) => r,
-        Err(_) => return HttpResponse::InternalServerError().body("runtime error"),
-    };
-    let local = tokio::task::LocalSet::new();
-
-    let result = if soma_tts::voices::is_siliconflow_voice(&voice_name) {
-        let sf_key = conf.app.siliconflow.api_key.as_deref().unwrap_or("");
-        let tts = soma_tts::siliconflow_tts::SiliconflowTts::new(sf_key);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_elevenlabs_voice(&voice_name) {
-        let el_key = conf.app.elevenlabs.api_key.as_deref().unwrap_or("");
-        let el_model = conf
-            .app
-            .elevenlabs
-            .model_id
-            .as_deref()
-            .unwrap_or("eleven_multilingual_v2");
-        let tts = soma_tts::elevenlabs_tts::ElevenlabsTts::new(el_key, el_model);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_mimo_voice(&voice_name) {
-        let mimo_key = conf.app.app.mimo_api_key.as_deref().unwrap_or("");
-        let tts = soma_tts::mimo_tts::MimoTts::new(mimo_key, "", "", "");
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_gemini_voice(&voice_name) {
-        let gemini_key = conf.app.app.gemini_api_key.as_deref().unwrap_or("");
-        let tts = soma_tts::gemini_tts::GeminiTts::new(gemini_key, "", "");
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_azure_voice(&voice_name) {
-        let azure_key = conf.app.azure.speech_key.as_deref().unwrap_or("");
-        let azure_region = conf
-            .app
-            .azure
-            .speech_region
-            .as_deref()
-            .unwrap_or("eastasia");
-        let tts = soma_tts::azure_tts::AzureTts::new(azure_key, azure_region);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_volcengine_voice(&voice_name) {
-        let volc_appid = conf.app.volcengine.app_id.as_deref().unwrap_or("");
-        let volc_token = conf.app.volcengine.access_token.as_deref().unwrap_or("");
-        let volc_cluster = conf
-            .app
-            .volcengine
-            .cluster
-            .as_deref()
-            .unwrap_or("volcano_tts");
-        let tts =
-            soma_tts::volcengine_tts::VolcengineTts::new(volc_appid, volc_token, volc_cluster);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_xfyun_voice(&voice_name) {
-        let xfyun_appid = conf.app.xfyun.app_id.as_deref().unwrap_or("");
-        let xfyun_key = conf.app.xfyun.api_key.as_deref().unwrap_or("");
-        let xfyun_secret = conf.app.xfyun.api_secret.as_deref().unwrap_or("");
-        let tts = soma_tts::xfyun_tts::XfyunTts::new(xfyun_appid, xfyun_key, xfyun_secret);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else if soma_tts::voices::is_fishspeech_voice(&voice_name) {
-        let tts = soma_tts::fishspeech_tts::FishspeechTts::from_config(&conf.app.fishspeech);
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
-    } else {
-        let tts = soma_tts::edge_tts::EdgeTts::new(conf.app.get_edge_tts_timeout());
-        local.block_on(
-            &rt,
-            soma_tts::provider::SomaTtsProvider::synthesize(
-                &tts,
-                &text,
-                &voice_name,
-                1.0,
-                std::path::Path::new(&tmp_path),
-            ),
-        )
+        Err(e) => return HttpResponse::InternalServerError().body(format!("TTS blocked: {:?}", e)),
     };
 
     match result {
@@ -356,6 +223,100 @@ pub async fn preview_voice(req: HttpRequest) -> HttpResponse {
             Err(_) => HttpResponse::InternalServerError().body("read audio failed"),
         },
         Err(e) => HttpResponse::InternalServerError().body(format!("TTS failed: {:?}", e)),
+    }
+}
+
+/// 按音色前缀分发到对应 TTS 引擎并同步合成（仅供 [`preview_voice`] 在 `web::block` 线程中调用）
+///
+/// 内部自建 current-thread runtime + LocalSet 驱动各引擎的 async synthesize，
+/// 因此只能在没有 tokio 上下文的线程上执行。
+fn preview_synthesize(
+    conf: &Config,
+    voice_name: &str,
+    text: &str,
+    tmp_path: &str,
+) -> std::result::Result<soma_tts::provider::TtsResult, soma_core::error::SomaError> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| soma_core::error::SomaError::Tts(format!("runtime error: {e}")))?;
+    let local = tokio::task::LocalSet::new();
+
+    macro_rules! run_tts {
+        ($tts:expr) => {{
+            let tts = $tts;
+            local.block_on(
+                &rt,
+                soma_tts::provider::SomaTtsProvider::synthesize(
+                    &tts,
+                    text,
+                    voice_name,
+                    1.0,
+                    std::path::Path::new(tmp_path),
+                ),
+            )
+        }};
+    }
+
+    if soma_tts::voices::is_siliconflow_voice(voice_name) {
+        run_tts!(soma_tts::siliconflow_tts::SiliconflowTts::new(
+            conf.app.siliconflow.api_key.as_deref().unwrap_or("")
+        ))
+    } else if soma_tts::voices::is_elevenlabs_voice(voice_name) {
+        run_tts!(soma_tts::elevenlabs_tts::ElevenlabsTts::new(
+            conf.app.elevenlabs.api_key.as_deref().unwrap_or(""),
+            conf.app
+                .elevenlabs
+                .model_id
+                .as_deref()
+                .unwrap_or("eleven_multilingual_v2")
+        ))
+    } else if soma_tts::voices::is_mimo_voice(voice_name) {
+        run_tts!(soma_tts::mimo_tts::MimoTts::new(
+            conf.app.app.mimo_api_key.as_deref().unwrap_or(""),
+            "",
+            "",
+            ""
+        ))
+    } else if soma_tts::voices::is_gemini_voice(voice_name) {
+        run_tts!(soma_tts::gemini_tts::GeminiTts::new(
+            conf.app.app.gemini_api_key.as_deref().unwrap_or(""),
+            "",
+            ""
+        ))
+    } else if soma_tts::voices::is_azure_voice(voice_name) {
+        run_tts!(soma_tts::azure_tts::AzureTts::new(
+            conf.app.azure.speech_key.as_deref().unwrap_or(""),
+            conf.app
+                .azure
+                .speech_region
+                .as_deref()
+                .unwrap_or("eastasia")
+        ))
+    } else if soma_tts::voices::is_volcengine_voice(voice_name) {
+        run_tts!(soma_tts::volcengine_tts::VolcengineTts::new(
+            conf.app.volcengine.app_id.as_deref().unwrap_or(""),
+            conf.app.volcengine.access_token.as_deref().unwrap_or(""),
+            conf.app
+                .volcengine
+                .cluster
+                .as_deref()
+                .unwrap_or("volcano_tts")
+        ))
+    } else if soma_tts::voices::is_xfyun_voice(voice_name) {
+        run_tts!(soma_tts::xfyun_tts::XfyunTts::new(
+            conf.app.xfyun.app_id.as_deref().unwrap_or(""),
+            conf.app.xfyun.api_key.as_deref().unwrap_or(""),
+            conf.app.xfyun.api_secret.as_deref().unwrap_or("")
+        ))
+    } else if soma_tts::voices::is_fishspeech_voice(voice_name) {
+        run_tts!(soma_tts::fishspeech_tts::FishspeechTts::from_config(
+            &conf.app.fishspeech
+        ))
+    } else {
+        run_tts!(soma_tts::edge_tts::EdgeTts::new(
+            conf.app.get_edge_tts_timeout()
+        ))
     }
 }
 

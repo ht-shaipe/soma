@@ -566,3 +566,105 @@ pub fn save_subtitle(entries: &[SubtitleEntry], path: &str) -> Result<(), String
 
     std::fs::write(path, content).map_err(|e| format!("写入文件失败: {}", e))
 }
+
+// ===== 多段字幕 cue 的偏移与合并（视频混剪用）=====
+
+/// 将字幕 cue 列表整体平移指定毫秒数
+///
+/// 用于把"相对片段起点"的时间轴转换为"全片绝对时间"。
+pub fn shift_cues(cues: &mut [crate::models::SubtitleCue], offset_ms: u64) {
+    for cue in cues.iter_mut() {
+        cue.start_ms = cue.start_ms.saturating_add(offset_ms);
+        cue.end_ms = cue.end_ms.saturating_add(offset_ms);
+    }
+}
+
+/// 按顺序拼接多段字幕 cue，并按各段时长偏移到全片绝对时间轴
+///
+/// - `segments`: 每段的字幕 cue 列表（时间轴相对各段起点）
+/// - `segment_durations_ms`: 每段的音频时长（毫秒），偏移量为其前缀和
+/// - `transition_ms`: 段间交叉淡化重叠时长（毫秒）；音频/视频在每处接缝重叠
+///   该时长，段起点偏移需同步扣除，保证字幕与成片对齐（最后一段后不扣）
+///
+/// 返回合并后的 cue 列表（已按全片时间排序并重新编号）。
+pub fn merge_cue_segments(
+    segments: &[Vec<crate::models::SubtitleCue>],
+    segment_durations_ms: &[u64],
+    transition_ms: u64,
+) -> Vec<crate::models::SubtitleCue> {
+    let mut merged = Vec::new();
+    let mut offset_ms: u64 = 0;
+    for (i, cues) in segments.iter().enumerate() {
+        for mut cue in cues.clone() {
+            cue.start_ms = cue.start_ms.saturating_add(offset_ms);
+            cue.end_ms = cue.end_ms.saturating_add(offset_ms);
+            merged.push(cue);
+        }
+        offset_ms = offset_ms
+            .saturating_add(segment_durations_ms.get(i).copied().unwrap_or(0))
+            .saturating_sub(if i + 1 < segments.len() {
+                transition_ms
+            } else {
+                0
+            });
+    }
+    for (i, cue) in merged.iter_mut().enumerate() {
+        cue.index = (i + 1) as u32;
+    }
+    merged
+}
+
+#[cfg(test)]
+mod cue_merge_tests {
+    use super::*;
+    use crate::models::SubtitleCue;
+
+    fn cue(index: u32, start_ms: u64, end_ms: u64) -> SubtitleCue {
+        SubtitleCue {
+            index,
+            start_ms,
+            end_ms,
+            text: format!("c{}", index),
+        }
+    }
+
+    #[test]
+    fn shift_moves_both_timestamps() {
+        let mut cues = vec![cue(1, 100, 500)];
+        shift_cues(&mut cues, 1_000);
+        assert_eq!(cues[0].start_ms, 1_100);
+        assert_eq!(cues[0].end_ms, 1_500);
+    }
+
+    #[test]
+    fn merge_offsets_by_prefix_sum_minus_transition() {
+        let seg1 = vec![cue(1, 0, 1_000), cue(2, 1_000, 2_500)];
+        let seg2 = vec![cue(1, 0, 800)];
+        // 段间交叉淡化重叠 500ms：第二段偏移 = 2500 - 500
+        let merged = merge_cue_segments(&[seg1, seg2], &[2_500, 800], 500);
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[2].start_ms, 2_000);
+        assert_eq!(merged[2].end_ms, 2_800);
+        assert_eq!(merged[0].index, 1);
+        assert_eq!(merged[1].index, 2);
+        assert_eq!(merged[2].index, 3);
+    }
+
+    #[test]
+    fn merge_no_transition_after_last_segment() {
+        let seg1 = vec![cue(1, 0, 1_000)];
+        let seg2 = vec![cue(1, 0, 500)];
+        // 仅两段时只有一处接缝扣重叠；末段之后不再扣
+        let merged = merge_cue_segments(&[seg1, seg2], &[1_000, 500], 500);
+        assert_eq!(merged[1].start_ms, 500);
+        assert_eq!(merged[1].end_ms, 1_000);
+    }
+
+    #[test]
+    fn merge_tolerates_missing_duration() {
+        let seg1 = vec![cue(1, 0, 1_000)];
+        let merged = merge_cue_segments(&[seg1, vec![]], &[], 0);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].start_ms, 0);
+    }
+}

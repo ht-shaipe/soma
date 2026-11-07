@@ -33,6 +33,9 @@ struct Args {
 /// 返回：IO 操作结果
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
+    // 修复 GUI 环境下可能无效的 fd 0/1/2，确保子进程（edge-tts/ffmpeg 等）正常启动
+    soma_tts::edge_tts::ensure_std_fds_valid();
+
     let args = Args::parse();
 
     // 获取配置文件绝对路径，未指定则使用默认路径

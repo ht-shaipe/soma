@@ -30,7 +30,8 @@ pub fn compose_videos(
     on_progress: &dyn Fn(u32),
 ) -> Result<(Vec<String>, Vec<String>), SomaError> {
     let codec = params.get_video_encoder().unwrap_or(conf.get_video_codec());
-    let ffmpeg = soma_video::Ffmpeg::new(&conf.get_ffmpeg_binary(), params.get_n_threads(), codec);
+    let ffmpeg = soma_video::Ffmpeg::new(&conf.get_ffmpeg_binary(), params.get_n_threads(), codec)
+        .with_quality(Some(conf.get_video_crf()), Some(conf.get_video_preset()));
     let composer = soma_video::VideoComposer::new(ffmpeg);
     let aspect = params.get_video_aspect();
     let clip_dur = params.get_clip_duration();
@@ -67,6 +68,7 @@ pub fn compose_videos(
             &combined_path,
             &aspect,
             clip_dur,
+            params.get_video_transition_duration(),
             transition_mode,
         )?;
 

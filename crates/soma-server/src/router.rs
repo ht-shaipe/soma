@@ -53,6 +53,7 @@ pub async fn api_handler(
         "features" => crate::handler::features::distribute(&param).await,
         "system" => crate::handler::system::distribute(&param).await,
         "image_story" => crate::handler::image_story::distribute(&param).await,
+        "video_mix" => crate::handler::video_mix::distribute(&param).await,
         "download" => crate::handler::download::distribute(&param).await,
         "notify" => crate::handler::notify::distribute(&param).await,
         "subtitle" => crate::handler::subtitle::distribute(&param).await,

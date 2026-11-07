@@ -14,6 +14,9 @@ use std::path::Path;
 pub struct AppConfig {
     /// 应用基本配置（视频源、LLM、字幕等）
     pub app: AppSection,
+    /// 按用途分离的模型配置（文本/视觉/TTS，留空字段回退到 [app] 全局设置）
+    #[serde(default)]
+    pub models: ModelSection,
     /// Whisper 语音识别模型配置（缺失时使用默认值）
     #[serde(default)]
     pub whisper: WhisperSection,
@@ -46,6 +49,53 @@ pub struct AppConfig {
     pub digital_human: DigitalHumanSection,
 }
 
+/// 按用途分离的模型角色配置（provider/api_key/base_url/model 四件套）
+///
+/// 所有字段留空时自动回退到 `[app]` 段的全局设置，逐字段覆盖。
+/// 解析逻辑在 soma-feature 的模型端点层（soma-feature/src/llm.rs）。
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ModelRoleConfig {
+    /// 提供商名称（与 [app].llm_provider 同一取值体系，如 "openai"/"deepseek"；空 = 继承）
+    pub provider: Option<String>,
+    /// API Key（空 = 继承该 provider 的既有 *_api_key）
+    pub api_key: Option<String>,
+    /// OpenAI 兼容 base_url（空 = 继承；非 openai 兼容协议的 provider 配置后不生效，走内置端点）
+    pub base_url: Option<String>,
+    /// 模型名称（空 = 继承该 provider 的既有 *_model_name）
+    pub model: Option<String>,
+}
+
+/// TTS 配音角色配置（引擎专属密钥仍在 [azure]/[siliconflow]/… 各段，此处只定全局默认）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct TtsRoleConfig {
+    /// TTS 引擎（空 = 任务参数 / voice_name 前缀路由 / edge）
+    pub provider: Option<String>,
+    /// 默认音色（空 = 任务参数 / "zh-CN-XiaoxiaoNeural"）
+    pub voice: Option<String>,
+    /// 语速倍率（0 或空 = 不指定，用引擎默认）
+    pub rate: Option<f32>,
+}
+
+/// 按用途分离的模型配置段
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ModelSection {
+    /// 文本类模型：意图/脚本/旁白/解说文章/分段/字幕翻译
+    pub text: ModelRoleConfig,
+    /// 视觉类模型：混剪关键帧内容审查（需支持图像输入）
+    pub vision: ModelRoleConfig,
+    /// TTS 配音默认
+    pub tts: TtsRoleConfig,
+}
+
+impl ModelSection {
+    /// 取非空字符串：None/空串 → None（未配置，走回退链）
+    pub fn non_empty(value: Option<&str>) -> Option<String> {
+        value
+            .filter(|v| !v.trim().is_empty())
+            .map(|v| v.to_string())
+    }
+}
+
 /// 应用基本配置段，涵盖视频源、LLM 提供者、字幕、存储等核心参数
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppSection {
@@ -76,6 +126,8 @@ pub struct AppSection {
     pub openai_base_url: Option<String>,
     /// OpenAI 模型名称
     pub openai_model_name: Option<String>,
+    /// OpenAI 视觉（多模态）模型名称，关键帧分析等图像理解场景使用，缺省回退 openai_model_name
+    pub openai_vision_model_name: Option<String>,
 
     /// DeepSeek API 密钥
     pub deepseek_api_key: Option<String>,
@@ -255,6 +307,10 @@ pub struct AppSection {
     pub ffmpeg_path: Option<String>,
     /// 视频编码器，如 "libx264"、"libx265"
     pub video_codec: Option<String>,
+    /// 终合成编码 CRF（libx264/libx265 软编；越小质量越高体积越大，默认 20）
+    pub video_crf: Option<u32>,
+    /// 终合成编码 preset（ultrafast~placebo，越慢同 CRF 体积越小，默认 "medium"）
+    pub video_preset: Option<String>,
 
     // ── 网络 / 存储 ──
     /// 服务外部访问端点 URL，用于生成资源的公网访问地址
@@ -1153,9 +1209,9 @@ impl AppConfig {
         self.app.max_queued_tasks.unwrap_or(100)
     }
 
-    /// 获取字幕服务提供者名称，默认 "edge"（Edge TTS）
+    /// 获取字幕服务提供者名称，默认 "edge-tts"（运行时仅 "whisper" 有分支语义，其余值等价）
     pub fn get_subtitle_provider(&self) -> &str {
-        self.app.subtitle_provider.as_deref().unwrap_or("edge")
+        self.app.subtitle_provider.as_deref().unwrap_or("edge-tts")
     }
 
     /// 获取是否在旁白文案中注入 Fish-Speech 风格情感标签，默认 false
@@ -1176,6 +1232,20 @@ impl AppConfig {
     /// 获取视频编码器名称，默认 "libx264"
     pub fn get_video_codec(&self) -> &str {
         self.app.video_codec.as_deref().unwrap_or("libx264")
+    }
+
+    /// 获取终合成编码 CRF，默认 20，clamp [10, 34]（仅 libx264/libx265 软编生效）
+    pub fn get_video_crf(&self) -> u32 {
+        self.app.video_crf.unwrap_or(20).clamp(10, 34)
+    }
+
+    /// 获取终合成编码 preset，默认 "medium"
+    pub fn get_video_preset(&self) -> String {
+        self.app
+            .video_preset
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "medium".to_string())
     }
 
     /// 获取服务外部访问端点 URL，默认空字符串（表示相对路径）
