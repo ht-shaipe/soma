@@ -3,6 +3,10 @@
 > 项目地址：`/Users/shaipe/workspace/ai/agv/MoneyPrinterTurbo`
 > 分析日期：2026-06-25
 
+> ⚠️ **历史文档（立项前调研快照）**：本文写于 Soma 立项前，作为对标 MoneyPrinterTurbo 的调研底稿。
+> 文中「Soma 能力对比」（第九节：LLM 7+/TTS 4 种/跨平台发布不支持）、provider 命名（`ernie`/`aimlapi`）
+> 与各平台限额数字均已过时。现状以 [README.md](README.md) 与 [conf/CONFIG_GUIDE.md](conf/CONFIG_GUIDE.md) 为准。
+
 ---
 
 ## 一、项目概述

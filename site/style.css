@@ -93,11 +93,6 @@ code, pre { font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, mono
   position: relative; overflow: hidden; padding: 100px 24px 60px;
 }
 .particles { position: absolute; inset: 0; z-index: 0; }
-.hero-glow {
-  position: absolute; width: 600px; height: 600px; border-radius: 50%;
-  background: radial-gradient(circle, rgba(99, 102, 241, 0.15), transparent 70%);
-  top: 20%; left: 50%; transform: translateX(-50%); z-index: 0;
-}
 .hero-content { position: relative; z-index: 1; text-align: center; max-width: 900px; }
 .hero-badge {
   display: inline-flex; align-items: center; gap: 8px;
@@ -108,7 +103,7 @@ code, pre { font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, mono
 .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 2s infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
 
-.hero-title { font-size: 56px; font-weight: 800; line-height: 1.15; margin-bottom: 24px; letter-spacing: -1px; }
+.hero-title { font-size: 56px; font-weight: 800; line-height: 1.15; margin-bottom: 24px; letter-spacing: -1px; word-break: keep-all; }
 .text-gradient { background: var(--gradient); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 .hero-sub { font-size: 18px; color: var(--text-dim); margin-bottom: 36px; line-height: 1.7; }
 .hide-mobile { display: inline; }
@@ -249,13 +244,13 @@ code, pre { font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, mono
 .tts-chip-hl { border-color: rgba(139, 92, 246, 0.3); background: rgba(139, 92, 246, 0.08); }
 
 /* ========== Quick Start ========== */
-.steps-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 20px; }
+.steps-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
 .step-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 28px 20px; position: relative; transition: 0.3s; }
 .step-card:hover { background: var(--bg-card-hover); border-color: var(--border-hover); transform: translateY(-4px); }
 .step-card-num { position: absolute; top: -14px; left: 20px; width: 32px; height: 32px; border-radius: 50%; background: var(--gradient); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; font-size: 15px; box-shadow: 0 4px 12px rgba(99, 102, 241, 0.4); }
 .step-card h4 { font-size: 17px; font-weight: 700; margin: 12px 0 8px; }
 .step-card p { font-size: 13px; color: var(--text-dim); margin-bottom: 12px; }
-.inline-code { background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; overflow-x: auto; white-space: pre; line-height: 1.6; }
+.inline-code { background: rgba(0, 0, 0, 0.3); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 12px; color: #cbd5e1; overflow-x: auto; white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
 .key-badges { display: flex; flex-wrap: wrap; gap: 6px; }
 .key-badge { padding: 4px 10px; border-radius: 6px; background: rgba(16, 185, 129, 0.1); border: 1px solid rgba(16, 185, 129, 0.2); color: var(--green); font-size: 12px; }
 
@@ -279,8 +274,136 @@ code, pre { font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, mono
 .footer-meta { color: var(--text-muted); }
 
 /* ========== Reveal Animation ========== */
-.reveal { opacity: 0; transform: translateY(30px); transition: opacity 0.6s ease, transform 0.6s ease; }
-.reveal.visible { opacity: 1; transform: translateY(0); }
+@keyframes reveal-fade {
+  from { opacity: 0; transform: translateY(30px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.reveal { opacity: 1; }
+.reveal.reveal-in { animation: reveal-fade 0.6s ease both; }
+.reveal-delay-1 { animation-delay: 0.1s; }
+.reveal-delay-2 { animation-delay: 0.2s; }
+.reveal-delay-3 { animation-delay: 0.3s; }
+
+/* ========== Scroll Progress ========== */
+.scroll-progress {
+  position: fixed; top: 0; left: 0; height: 3px; width: 0%; z-index: 200;
+  background: var(--gradient); transition: width 0.1s ease;
+}
+
+/* ========== Back to Top ========== */
+.back-top {
+  position: fixed; bottom: 32px; right: 32px; z-index: 90;
+  width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--border);
+  background: rgba(13, 19, 34, 0.8); backdrop-filter: blur(10px); color: var(--text);
+  display: flex; align-items: center; justify-content: center; cursor: pointer;
+  opacity: 0; transform: translateY(20px); transition: all 0.3s ease;
+}
+.back-top.show { opacity: 1; transform: translateY(0); }
+.back-top:hover { background: var(--primary); border-color: var(--primary); box-shadow: 0 4px 20px rgba(99, 102, 241, 0.4); }
+
+/* ========== Section Background Glow ========== */
+.section { position: relative; }
+.section::before {
+  content: ''; position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+  width: 500px; height: 300px; border-radius: 50%; pointer-events: none; z-index: 0;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.06), transparent 70%);
+}
+.section-alt::before { background: radial-gradient(circle, rgba(139, 92, 246, 0.06), transparent 70%); }
+.section > .container { position: relative; z-index: 1; }
+
+/* ========== Nav Active Link ========== */
+.nav-links a.active { color: var(--text); }
+.nav-links a.active::after {
+  content: ''; display: block; height: 2px; border-radius: 2px; margin-top: 4px;
+  background: var(--gradient);
+}
+
+/* ========== Burger X Transform ========== */
+.nav-burger.open span:nth-child(1) { transform: rotate(45deg) translate(5px, 5px); }
+.nav-burger.open span:nth-child(2) { opacity: 0; }
+.nav-burger.open span:nth-child(3) { transform: rotate(-45deg) translate(7px, -7px); }
+
+/* ========== Enhanced Hero Glow ========== */
+.hero-glow { position: absolute; border-radius: 50%; z-index: 0; pointer-events: none; }
+.hero-glow-1 {
+  width: 600px; height: 600px;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.15), transparent 70%);
+  top: 10%; left: 50%; transform: translateX(-50%);
+}
+.hero-glow-2 {
+  width: 400px; height: 400px;
+  background: radial-gradient(circle, rgba(236, 72, 153, 0.08), transparent 70%);
+  top: 40%; left: 70%; transform: translateX(-50%);
+}
+
+/* ========== Hero Grid Background ========== */
+.hero-grid {
+  position: absolute; inset: 0; z-index: 0; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(99, 102, 241, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(99, 102, 241, 0.08) 1px, transparent 1px);
+  background-size: 50px 50px;
+  -webkit-mask-image: radial-gradient(ellipse 80% 60% at center, black 0%, transparent 70%);
+  mask-image: radial-gradient(ellipse 80% 60% at center, black 0%, transparent 70%);
+  animation: grid-pan 20s linear infinite;
+}
+@keyframes grid-pan {
+  0% { background-position: 0 0; }
+  100% { background-position: 50px 50px; }
+}
+
+/* ========== Hero Orbs. ========== */
+.hero-orb { position: absolute; border-radius: 50%; filter: blur(70px); z-index: 0; pointer-events: none; }
+.hero-orb-1 {
+  width: 380px; height: 380px; background: #6366f1; opacity: 0.25;
+  top: -80px; left: -80px; animation: orb-1 18s ease-in-out infinite;
+}
+.hero-orb-2 {
+  width: 320px; height: 320px; background: #ec4899; opacity: 0.2;
+  bottom: -60px; right: -60px; animation: orb-2 22s ease-in-out infinite;
+}
+.hero-orb-3 {
+  width: 260px; height: 260px; background: #06b6d4; opacity: 0.15;
+  top: 40%; left: 60%; animation: orb-3 26s ease-in-out infinite;
+}
+@keyframes orb-1 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(180px, 120px) scale(1.2); }
+  66% { transform: translate(80px, 220px) scale(0.85); }
+}
+@keyframes orb-2 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  33% { transform: translate(-160px, -80px) scale(1.15); }
+  66% { transform: translate(-80px, -180px) scale(0.9); }
+}
+@keyframes orb-3 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-200px, -100px) scale(1.3); }
+}
+
+/* ========== Enhanced Card Hover ========== */
+.feature-card { position: relative; overflow: hidden; }
+.feature-card::after {
+  content: ''; position: absolute; inset: 0; border-radius: var(--radius); pointer-events: none;
+  background: var(--gradient); opacity: 0; transition: opacity 0.3s ease;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude; padding: 1px;
+}
+.feature-card:hover::after { opacity: 0.5; }
+
+/* ========== Pipeline Pulse ========== */
+.step-node { animation: step-pulse 3s ease-in-out infinite; }
+@keyframes step-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(99, 102, 241, 0); } 50% { box-shadow: 0 0 0 8px rgba(99, 102, 241, 0.05); } }
+.pipeline-step:hover .step-node { animation: none; }
+
+/* ========== Stat Card Glow ========== */
+.stat-card { position: relative; overflow: hidden; }
+.stat-card::after {
+  content: ''; position: absolute; top: -50%; left: -50%; width: 200%; height: 200%;
+  background: radial-gradient(circle, rgba(99, 102, 241, 0.05), transparent 50%);
+  opacity: 0; transition: opacity 0.3s; pointer-events: none;
+}
+.stat-card:hover::after { opacity: 1; }
 
 /* ========== Responsive ========== */
 @media (max-width: 1024px) {
@@ -300,7 +423,7 @@ code, pre { font-family: "SF Mono", "Fira Code", "Cascadia Code", Consolas, mono
     background: rgba(10, 14, 26, 0.95); backdrop-filter: blur(20px); padding: 20px 24px; gap: 16px;
     border-bottom: 1px solid var(--border);
   }
-  .hero-title { font-size: 36px; }
+  .hero-title { font-size: 30px; word-break: keep-all; overflow-wrap: break-word; }
   .hero-sub { font-size: 16px; }
   .hide-mobile { display: none; }
   .hero-cta { flex-direction: column; align-items: center; }
