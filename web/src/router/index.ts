@@ -24,6 +24,12 @@ const router = createRouter({
       meta: { titleKey: 'nav.imageStory', subtitleKey: 'imageStory.subtitle' },
     },
     {
+      path: '/video-mix',
+      name: 'video-mix',
+      component: () => import('@/views/VideoMixView.vue'),
+      meta: { titleKey: 'nav.videoMix', subtitleKey: 'videoMix.subtitle' },
+    },
+    {
       path: '/tasks',
       name: 'tasks',
       component: () => import('@/views/TasksView.vue'),

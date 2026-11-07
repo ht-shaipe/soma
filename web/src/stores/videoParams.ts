@@ -35,6 +35,7 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
   const videoClipDuration = ref(3)
   const videoCount = ref(1)
   const videoEncoder = ref('libx264')
+  const videoTransitionDuration = ref(1.0)
   const localVideoMaterials = ref<File[]>([])
 
   // 切换素材源时清除已缓存的素材，强制重新获取
@@ -105,6 +106,7 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
       video_clip_duration: videoClipDuration.value,
       video_count: videoCount.value,
       video_encoder: videoEncoder.value,
+      video_transition_duration: videoTransitionDuration.value,
       voice_name: voiceName.value,
       voice_volume: voiceVolume.value,
       voice_rate: voiceRate.value,
@@ -155,6 +157,8 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
     if (params.video_clip_duration) videoClipDuration.value = params.video_clip_duration
     if (params.video_count) videoCount.value = params.video_count
     if (params.video_encoder) videoEncoder.value = params.video_encoder
+    if (params.video_transition_duration != null)
+      videoTransitionDuration.value = params.video_transition_duration
     if (params.voice_name) {
       voiceName.value = params.voice_name
       const serverHint = params.voice_name.split(':')[0]
@@ -236,6 +240,7 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
     videoClipDuration.value = 3
     videoCount.value = 1
     videoEncoder.value = 'libx264'
+    videoTransitionDuration.value = 1.0
     localVideoMaterials.value = []
     ttsServer.value = 'edge-tts'
     voiceName.value = 'zh-CN-XiaoxiaoNeural-Female'
@@ -333,6 +338,7 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
       case 7:
         return {
           video_encoder: videoEncoder.value,
+          video_transition_duration: videoTransitionDuration.value,
           video_watermark: videoWatermark.value || undefined,
           video_intro: videoIntro.value || undefined,
           video_outro: videoOutro.value || undefined,
@@ -347,7 +353,7 @@ export const useVideoParamsStore = defineStore('videoParams', () => {
     paragraphNumber, videoScriptPrompt, useCustomSystemPrompt, customSystemPrompt,
     matchMaterialsToScript, intentStyle, intentMood, intentAudience,
     videoSource, videoConcatMode, videoTransitionMode, videoAspect,
-    videoClipDuration, videoCount, videoEncoder, localVideoMaterials,
+    videoClipDuration, videoCount, videoEncoder, videoTransitionDuration, localVideoMaterials,
     ttsServer, voiceName, voiceVolume, voiceRate, customAudioFile, customAudioFileName,
     bgmType, bgmFile, bgmVolume,
     subtitleEnabled, subtitlePosition, customSubtitlePosition,

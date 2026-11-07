@@ -5,6 +5,7 @@
         <el-radio-button value="video">{{ $t('task.typeVideo') }}</el-radio-button>
         <el-radio-button value="digital">{{ $t('task.typeDigital') }}</el-radio-button>
         <el-radio-button value="image">{{ $t('task.typeImage') }}</el-radio-button>
+        <el-radio-button value="mix">{{ $t('task.typeMix') }}</el-radio-button>
       </el-radio-group>
       <el-input
         v-model="keyword"
@@ -53,7 +54,7 @@
             type="primary"
             size="small"
             round
-            @click="onPlayVideo(row)"
+            @click="onViewDetail(row)"
           >
             <el-icon><VideoPlay /></el-icon>
             {{ $t('task.video') }}
@@ -92,9 +93,13 @@
             <el-progress :percentage="row.progress" :status="getProgressStatus(row.state)" :stroke-width="7" :show-text="false" />
           </div>
           <div class="tv-card-actions">
-            <el-button v-if="row.finalVideoPath" type="primary" size="small" round @click="playMedia(row.finalVideoPath)">
+            <el-button v-if="row.finalVideoPath" type="primary" size="small" round @click="onViewDetail(row)">
               <el-icon><VideoPlay /></el-icon>
               {{ $t('task.video') }}
+            </el-button>
+            <el-button size="small" round @click="onViewDetail(row)">
+              <el-icon><View /></el-icon>
+              {{ $t('task.detail') }}
             </el-button>
             <div class="tv-spacer" />
             <el-button size="small" circle type="danger" plain @click="deleteGeneric('/dh_tasks/delete', row.taskId, loadCurrent)">
@@ -120,9 +125,13 @@
           </div>
           <div v-if="row.errorMessage" class="tv-card-script">{{ row.errorMessage }}</div>
           <div class="tv-card-actions">
-            <el-button v-if="row.videoPath" type="primary" size="small" round @click="playMedia(row.videoPath)">
+            <el-button v-if="row.videoPath" type="primary" size="small" round @click="onViewDetail(row)">
               <el-icon><VideoPlay /></el-icon>
               {{ $t('task.video') }}
+            </el-button>
+            <el-button size="small" round @click="onViewDetail(row)">
+              <el-icon><View /></el-icon>
+              {{ $t('task.detail') }}
             </el-button>
             <div class="tv-spacer" />
             <el-button size="small" circle type="danger" plain @click="deleteGeneric('/image_story/delete', row.taskId, loadCurrent)">
@@ -133,8 +142,48 @@
       </div>
     </template>
 
+    <!-- 混剪任务 -->
+    <template v-if="taskType === 'mix'">
+      <el-empty v-if="mixTasks.length === 0" :description="$t('task.noTasks')" />
+      <div v-else class="tv-grid">
+        <div v-for="row in mixTasks" :key="row.taskId" class="tv-card">
+          <div class="tv-card-top">
+            <div class="tv-card-subject">{{ row.params?.mix_subject || $t('task.untitled') }}</div>
+            <TaskStatusTag :state="row.state" :progress="row.progress" />
+          </div>
+          <div class="tv-card-id">{{ row.taskId.slice(0, 8) }} · {{ formatDate(row.createdAt) }}</div>
+          <div class="tv-card-progress">
+            <el-progress :percentage="row.progress" :status="getProgressStatus(row.state)" :stroke-width="7" :show-text="false" />
+          </div>
+          <div v-if="row.errorMessage" class="tv-card-script">{{ row.errorMessage }}</div>
+          <div class="tv-card-actions">
+            <el-button v-if="row.videoPath" type="primary" size="small" round @click="onViewDetail(row)">
+              <el-icon><VideoPlay /></el-icon>
+              {{ $t('task.video') }}
+            </el-button>
+            <el-button size="small" round @click="onViewDetail(row)">
+              <el-icon><View /></el-icon>
+              {{ $t('task.detail') }}
+            </el-button>
+            <div class="tv-spacer" />
+            <el-button size="small" circle type="danger" plain @click="deleteGeneric('/video_mix/delete', row.taskId, loadCurrent)">
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </template>
+
     <el-drawer v-model="detailVisible" :title="$t('task.detailTitle')" size="520px">
       <template v-if="detailTask">
+        <el-alert
+          v-if="!mediaReady && (detailTask.audioFile || detailTask.videoFiles.length > 0)"
+          class="tv-media-warn"
+          type="warning"
+          show-icon
+          :closable="false"
+          :title="$t('task.mediaRuntimeUnavailable')"
+        />
         <el-descriptions :column="1" border>
           <el-descriptions-item :label="$t('task.taskId')">{{ detailTask.taskId }}</el-descriptions-item>
           <el-descriptions-item :label="$t('task.status')">
@@ -144,24 +193,39 @@
             <el-progress :percentage="detailTask.progress" :status="getProgressStatus(detailTask.state)" />
           </el-descriptions-item>
           <el-descriptions-item :label="$t('task.createdAt')">{{ formatDate(detailTask.createdAt) }}</el-descriptions-item>
-          <el-descriptions-item v-if="detailTask.videoSubject" :label="$t('video.subject')">{{ detailTask.videoSubject }}</el-descriptions-item>
-          <el-descriptions-item v-if="detailTask.videoScript" :label="$t('script.title')">
-            <div style="max-height: 200px; overflow-y: auto; white-space: pre-wrap;">{{ detailTask.videoScript }}</div>
+          <el-descriptions-item v-if="detailTask.subject" :label="$t('video.subject')">{{ detailTask.subject }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailTask.script" :label="$t('script.title')">
+            <el-scrollbar max-height="200px">
+              <div style="white-space: pre-wrap;">{{ detailTask.script }}</div>
+            </el-scrollbar>
           </el-descriptions-item>
-          <el-descriptions-item v-if="detailTask.audioFile" :label="$t('audio.title')">
-            <audio controls :src="getStaticUrl(detailTask.audioFile)" style="width: 100%" />
+          <el-descriptions-item v-if="detailTask.audioFile" :label="$t('task.audioPreview')">
+            <audio
+              controls
+              preload="metadata"
+              :src="getStaticUrl(detailTask.audioFile)"
+              style="width: 100%"
+              @error="onMediaError(detailTask.audioFile!)"
+            />
           </el-descriptions-item>
-          <el-descriptions-item v-if="detailTask.subtitleFile" :label="$t('subtitle.title')">{{ detailTask.subtitleFile }}</el-descriptions-item>
+          <el-descriptions-item v-if="detailTask.subtitlePath" :label="$t('task.subtitleFile')">
+            {{ detailTask.subtitlePath }}
+          </el-descriptions-item>
         </el-descriptions>
-        <div v-if="detailTask.combinedVideos && detailTask.combinedVideos.length > 0" style="margin-top: 16px;">
-          <div style="font-weight: bold; margin-bottom: 8px;">{{ $t('task.video') }}</div>
+        <div v-if="detailTask.videoFiles.length > 0" style="margin-top: 16px;">
+          <div style="font-weight: bold; margin-bottom: 8px;">{{ $t('task.videoPreview') }}</div>
           <video
-            v-for="v in detailTask.combinedVideos"
+            v-for="v in detailTask.videoFiles"
             :key="v"
             controls
+            preload="metadata"
             :src="getStaticUrl(v)"
             style="width: 100%; margin-bottom: 8px; border-radius: 10px; background: #000;"
+            @error="onMediaError(v)"
           />
+        </div>
+        <div v-else-if="!detailTask.audioFile" class="tv-no-media">
+          {{ $t('task.noMedia') }}
         </div>
         <div v-if="detailTask.errorMessage" style="margin-top: 16px;">
           <el-alert :title="detailTask.errorMessage" type="error" show-icon :closable="false" />
@@ -178,25 +242,43 @@ import { Refresh, VideoPlay, VideoPause, Delete, View, Edit, Search } from '@ele
 import { useTaskStore } from '@/stores/task'
 import { TaskStateCode, isTaskDraft, isTaskFailed, isTaskProcessing } from '@/types'
 import type { TaskInfo } from '@/types'
-import { getStaticUrl } from '@/api/stream'
+import { getStaticUrl, isMediaRuntimeReady } from '@/api/stream'
 import { stopTask } from '@/api/video'
 import api, { extractData } from '@/api'
 import TaskStatusTag from '@/components/TaskStatusTag.vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 
+// 四类任务的字段名不统一（视频任务用 combinedVideos，混剪/图片故事用 videoPath，
+// 数字人用 finalVideoPath），详情抽屉统一成一个视图模型后再渲染
+interface TaskDetail {
+  taskId: string
+  state: number
+  progress: number
+  createdAt: string
+  subject: string
+  script?: string
+  audioFile?: string
+  videoFiles: string[]
+  subtitlePath?: string
+  errorMessage?: string
+}
+
 // 任务中心：三类任务（视频 / 数字人 / 图片故事）页签化展示与轮询刷新
 const taskStore = useTaskStore()
 const router = useRouter()
 const { t } = useI18n()
 const detailVisible = ref(false)
-const detailTask = ref<TaskInfo | null>(null)
+const detailTask = ref<TaskDetail | null>(null)
 const keyword = ref('')
+// 桌面端旧版 App 未注册 storage_root 命令时 asset 协议不可用，需在界面提示而非静默黑屏
+const mediaReady = isMediaRuntimeReady()
 
-// 任务类型页签：video / digital / image
-const taskType = ref<'video' | 'digital' | 'image'>('video')
+// 任务类型页签：video / digital / image / mix
+const taskType = ref<'video' | 'digital' | 'image' | 'mix'>('video')
 const digitalTasks = ref<any[]>([])
 const imageTasks = ref<any[]>([])
+const mixTasks = ref<any[]>([])
 
 onMounted(() => {
   taskStore.fetchTasks()
@@ -205,7 +287,8 @@ onMounted(() => {
 function loadCurrent() {
   if (taskType.value === 'video') taskStore.fetchTasks()
   else if (taskType.value === 'digital') loadDigital()
-  else loadImage()
+  else if (taskType.value === 'image') loadImage()
+  else loadMix()
 }
 
 async function loadDigital() {
@@ -226,6 +309,15 @@ async function loadImage() {
   }
 }
 
+async function loadMix() {
+  try {
+    const res = await api.post('/video_mix/list', { page: 1, pageSize: 100 }).then(extractData<any>)
+    mixTasks.value = res?.list || res || []
+  } catch (e) {
+    ElMessage.error((e as Error).message || '加载失败')
+  }
+}
+
 function onTypeChange() {
   loadCurrent()
 }
@@ -237,16 +329,23 @@ async function deleteGeneric(path: string, taskId: string, reload: () => void) {
       cancelButtonText: t('common.cancel'),
       type: 'warning',
     })
+  } catch {
+    return // 用户取消
+  }
+  // 删除请求单独 try/catch：接口失败要提示，不能和"用户取消"混在一起吞掉
+  try {
     await api.post(path, { taskId })
     ElMessage.success(t('common.success'))
     reload()
-  } catch {
-    // cancelled
+  } catch (e) {
+    ElMessage.error(`删除失败: ${(e as Error).message || String(e)}`)
   }
 }
 
-function playMedia(path: string) {
-  window.open(getStaticUrl(path), '_blank')
+// 音视频统一在详情抽屉内播放（桌面端 webview 会拦截 window.open 新窗口，
+// 且 asset 协议 URL 在新标签页不可用），加载失败时提示具体文件便于定位
+function onMediaError(path: string) {
+  ElMessage.error(`${t('task.mediaLoadFailed')}: ${path.split('/').pop() || path}`)
 }
 
 const filteredTasks = computed(() => {
@@ -297,14 +396,36 @@ async function onDeleteTask(row: TaskInfo) {
   }
 }
 
-function onPlayVideo(row: TaskInfo) {
-  if (row.combinedVideos && row.combinedVideos.length > 0) {
-    window.open(getStaticUrl(row.combinedVideos[0]), '_blank')
-  }
-}
+function onViewDetail(row: TaskInfo | any) {
+  const p = row.params || {}
+  // 四类任务的产物字段名不统一，统一渲染；有合并成品时不再并列展示全部分段视频
+  //（1+N 个 preload="metadata" 的 video 元素在桌面端 asset 协议下明显拖慢抽屉打开）
+  const hasCombined =
+    (Array.isArray(row.combinedVideos) && row.combinedVideos.length > 0) || !!row.finalVideoPath
+  const videos: string[] = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(row.combinedVideos) ? row.combinedVideos : []),
+        ...(hasCombined ? [] : Array.isArray(row.videos) ? row.videos : []),
+        row.videoPath,
+        row.finalVideoPath,
+        row.portraitVideoPath,
+      ].filter((v): v is string => !!v),
+    ),
+  )
 
-function onViewDetail(row: TaskInfo) {
-  detailTask.value = row
+  detailTask.value = {
+    taskId: row.taskId,
+    state: row.state,
+    progress: row.progress ?? 0,
+    createdAt: row.createdAt,
+    subject: row.videoSubject || p.video_subject || p.mix_subject || p.story_subject || p.narration_text || '',
+    script: row.script || row.videoScript || p.video_script || undefined,
+    audioFile: row.audioFile || undefined,
+    videoFiles: videos,
+    subtitlePath: row.subtitlePath || undefined,
+    errorMessage: row.errorMessage || undefined,
+  }
   detailVisible.value = true
 }
 
@@ -431,5 +552,19 @@ function onContinueEdit(row: TaskInfo) {
   .tv-spacer {
     flex: 1;
   }
+}
+
+.tv-media-warn {
+  margin-bottom: 12px;
+}
+
+.tv-no-media {
+  margin-top: 16px;
+  padding: 14px;
+  border-radius: var(--soma-radius);
+  border: 1px dashed var(--soma-line);
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--soma-text-dim);
 }
 </style>

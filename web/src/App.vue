@@ -23,9 +23,9 @@
           </el-button>
         </div>
       </el-alert>
-      <div class="app-content" ref="contentRef">
+      <el-scrollbar class="app-content" ref="contentRef">
         <router-view />
-      </div>
+      </el-scrollbar>
     </div>
     <GuideDialog ref="guideRef" />
   </div>
@@ -52,7 +52,7 @@ const guideRef = ref<InstanceType<typeof GuideDialog> | null>(null)
 const configStore = useConfigStore()
 const route = useRoute()
 const router = useRouter()
-const contentRef = ref<HTMLElement | null>(null)
+const contentRef = ref<any>(null)
 
 // ── M2.5 启动环境体检 ──
 const envIssues = ref<PreflightCheck[]>([])
@@ -76,7 +76,7 @@ function onOpenGuide() {
 // 页面切换后滚动复位（滚动容器是 .app-content 而非 window）
 watch(() => route.path, async () => {
   await nextTick()
-  contentRef.value?.scrollTo({ top: 0 })
+  contentRef.value?.setScrollTop(0)
 })
 
 onMounted(async () => {

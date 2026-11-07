@@ -22,6 +22,22 @@ export function listVoices() {
   return api.post('/voices/list', {}).then(extractData<{ voices: VoiceItem[] }>)
 }
 
+// 各语言的试听文本：Edge TTS 纯英文/日文/韩文音色读不了中文文本（NoAudioReceived），
+// 试听文本需与音色语言匹配
+const VOICE_PREVIEW_TEXTS: Record<string, string> = {
+  zh: '你好，这是一段语音预览测试。',
+  en: 'Hello, this is a voice preview test.',
+  ja: 'こんにちは、これは音声プレビューのテストです。',
+  ko: '안녕하세요, 음성 미리듣기 테스트입니다.',
+}
+
+// 按音色语言前缀匹配试听文本，无法识别语言时返回 fallback（界面语言文本）
+export function previewTextForVoice(voiceName: string, fallback: string): string {
+  const name = voiceName.split(':').pop() ?? voiceName
+  const lang = name.split('-')[0]?.toLowerCase() ?? ''
+  return VOICE_PREVIEW_TEXTS[lang] ?? fallback
+}
+
 export function listClonedVoices() {
   return api.post('/voices/list_cloned', {}).then(extractData<{ voices: ClonedVoiceItem[] }>)
 }

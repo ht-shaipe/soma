@@ -13,12 +13,20 @@ export const useConfigStore = defineStore('config', () => {
       port: 8090,
       storage_path: './storage',
       concurrent_tasks: 1,
+      video_codec: 'libx264',
+      video_crf: 20,
+      video_preset: 'medium',
     },
     llm: {
       provider: 'openai',
       model: 'gpt-4o-mini',
       api_key: '',
       base_url: 'https://api.openai.com/v1',
+    },
+    models: {
+      text: { provider: '', api_key: '', base_url: '', model: '' },
+      vision: { provider: '', api_key: '', base_url: '', model: '' },
+      tts: { provider: '', voice: '', rate: 0 },
     },
     tts: {
       provider: 'edge-tts',
@@ -41,7 +49,6 @@ export const useConfigStore = defineStore('config', () => {
     },
     ffmpeg: {
       path: 'ffmpeg',
-      threads: 2,
     },
     whisper: {
       provider: 'local',
@@ -80,6 +87,19 @@ export const useConfigStore = defineStore('config', () => {
     Object.assign(config.value.llm, payload)
   }
 
+  function updateModelsConfig(payload: Partial<NonNullable<AppConfig['models']>>) {
+    if (!config.value.models) {
+      config.value.models = {
+        text: { provider: '', api_key: '', base_url: '', model: '' },
+        vision: { provider: '', api_key: '', base_url: '', model: '' },
+        tts: { provider: '', voice: '', rate: 0 },
+      }
+    }
+    if (payload.text) Object.assign(config.value.models.text, payload.text)
+    if (payload.vision) Object.assign(config.value.models.vision, payload.vision)
+    if (payload.tts) Object.assign(config.value.models.tts, payload.tts)
+  }
+
   function updateTtsConfig(payload: Partial<AppConfig['tts']>) {
     Object.assign(config.value.tts, payload)
   }
@@ -112,6 +132,7 @@ export const useConfigStore = defineStore('config', () => {
     loadConfig,
     save,
     updateLlmConfig,
+    updateModelsConfig,
     updateTtsConfig,
     updateStockConfig,
     updateFfmpegConfig,

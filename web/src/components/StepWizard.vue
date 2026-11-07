@@ -160,6 +160,7 @@
               <template #header>
                 <span>{{ $t('wizard.step3.storyboardPreview') }} ({{ videoParamsStore.storyboard.length }} {{ $t('wizard.step3.scenes') }})</span>
               </template>
+              <el-scrollbar max-height="400px">
               <div class="storyboard-list">
                 <div v-for="scene in videoParamsStore.storyboard" :key="scene.scene_id" class="storyboard-item">
                   <div class="scene-header">
@@ -173,6 +174,7 @@
                   <div v-if="scene.visual_prompt" class="scene-visual-prompt">{{ scene.visual_prompt }}</div>
                 </div>
               </div>
+              </el-scrollbar>
             </el-card>
             <el-card class="panel-card" shadow="hover" style="margin-top: 12px">
               <div class="form-row">
@@ -280,7 +282,7 @@
             <div v-else-if="videoParamsStore.audioFile" class="audio-preview-section">
               <el-divider />
               <div class="audio-preview-label">{{ $t('wizard.step6.audioPreview') }}</div>
-              <audio controls :src="`/storage/audio/${videoParamsStore.audioFile.split('/').pop()}`" style="width: 100%; max-width: 400px" />
+              <audio controls :src="getStaticUrl(videoParamsStore.audioFile)" style="width: 100%; max-width: 400px" />
             </div>
           </div>
 
@@ -421,6 +423,7 @@ import { useTaskStore } from '@/stores/task'
 import { useI18n } from 'vue-i18n'
 import { generateSocialMetadata, generateIntent, generateStoryboard, generateTerms, generateScript } from '@/api/llm'
 import { getTask, generateAudio, generateNarration } from '@/api/video'
+import { getStaticUrl } from '@/api/stream'
 import type { VideoParams, StoryboardScene } from '@/types'
 import ScriptPanel from '@/components/ScriptPanel.vue'
 import ScriptAdvancedSettings from '@/components/ScriptAdvancedSettings.vue'
@@ -997,8 +1000,6 @@ async function onGenerate() {
 }
 
 .storyboard-list {
-  max-height: 400px;
-  overflow-y: auto;
 }
 
 .storyboard-item {

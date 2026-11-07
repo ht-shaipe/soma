@@ -11,7 +11,8 @@
     "toolbox": "工具箱",
     "imageStory": "图片故事",
     "groupCreate": "创作",
-    "groupManage": "管理"
+    "groupManage": "管理",
+    "videoMix": "视频混剪"
   },
   "script": {
     "title": "文案设置",
@@ -68,6 +69,8 @@
     "matchMaterialsToScript": "按文案顺序匹配素材",
     "videoEncoder": "视频编码器",
     "libx264": "libx264 (CPU)",
+    "libx265": "libx265 (CPU·高压缩)",
+    "transitionDuration": "转场时长（秒）",
     "nvenc": "NVIDIA NVENC",
     "amf": "AMD AMF",
     "qsv": "Intel QSV",
@@ -216,6 +219,12 @@
     "stopConfirm": "确定要强制停止此任务吗？停止后可点击「继续编辑」重新生成。",
     "playVideo": "播放视频",
     "downloadVideo": "下载视频",
+    "audioPreview": "旁白音频",
+    "videoPreview": "视频预览",
+    "subtitleFile": "字幕文件",
+    "noMedia": "该任务暂无可预览的音视频",
+    "mediaLoadFailed": "音视频加载失败",
+    "mediaRuntimeUnavailable": "桌面版未获取到存储目录，无法播放本地音视频；请重新构建并启动桌面版（make dev-tauri）",
     "statusPending": "等待中",
     "statusDraft": "草稿",
     "statusQueued": "排队中",
@@ -236,28 +245,40 @@
     "untitled": "未命名任务",
     "typeVideo": "视频任务",
     "typeDigital": "数字人任务",
-    "typeImage": "图片故事"
+    "typeImage": "图片故事",
+    "typeMix": "混剪"
   },
   "settings": {
     "title": "环境状态",
     "llm": {
-      "title": "LLM 配置",
+      "title": "大语言模型（LLM）",
       "provider": "LLM 提供商",
       "apiKey": "API Key",
       "baseUrl": "Base URL",
       "model": "模型名称",
       "secretKey": "Secret Key",
-      "accountId": "Account ID"
+      "accountId": "Account ID",
+      "primaryNote": "所有文本类场景（意图 / 脚本 / 旁白 / 解说文章 / 分段 / 字幕翻译）都使用此模型；视觉模型未配置时也回退到这里。需要为文本单独换凭据时，展开下方的「文本模型覆盖」。"
     },
     "tts": {
       "title": "TTS 配置",
-      "defaultServer": "默认 TTS 服务",
+      "defaultServer": "TTS 服务商",
+      "engineNote": "配音引擎由任务中选择的音色自动路由（音色前缀）；全局默认在上方「配音默认」卡片设置，此处按服务商管理密钥。",
+      "voiceCard": "配音默认（引擎 / 音色 / 语速）",
       "azureKey": "Azure Speech Key",
       "azureRegion": "Azure Speech Region",
       "siliconflowKey": "SiliconFlow API Key",
       "elevenlabsKey": "ElevenLabs API Key",
       "elevenlabsModel": "ElevenLabs 模型",
       "mimoKey": "MiMo API Key",
+      "geminiKey": "Gemini API Key",
+      "geminiHint": "Gemini 配音与「LLM 配置」中的 Gemini 使用同一把密钥，保存后写入 app.gemini_api_key",
+      "volcengineAppId": "火山引擎 App ID",
+      "volcengineToken": "火山引擎 Access Token",
+      "volcengineCluster": "火山引擎集群",
+      "xfyunAppId": "讯飞 App ID",
+      "xfyunApiKey": "讯飞 API Key",
+      "xfyunApiSecret": "讯飞 API Secret",
       "fishspeechBaseUrl": "API 地址",
       "fishspeechApiKey": "API Key",
       "fishspeechRefId": "参考音色 ID (可选)",
@@ -272,7 +293,7 @@
     },
     "aivideo": {
       "title": "AI 视频生成",
-      "hint": "视频生成大模型可根据文字/图片直接生成视频片段，不配置时仍可通过素材库合成视频。推荐智谱 CogVideoX（flash 模型免费）。",
+      "hint": "文生视频服务商：按文字/图片直接生成视频片段，不配置时仍可通过素材库合成视频。与「大语言模型」分区的「视觉模型」无关——视觉模型是看图理解的多模态 LLM（用于混剪关键帧审查），不负责生成视频。推荐智谱 CogVideoX（flash 模型免费）。",
       "zhipu": "智谱 CogVideoX",
       "zhipuApiKey": "智谱 API Key",
       "zhipuModel": "智谱模型",
@@ -288,9 +309,12 @@
     "system": {
       "title": "系统配置",
       "ffmpegPath": "FFmpeg 路径",
-      "threads": "线程数",
       "storagePath": "存储路径",
-      "concurrentTasks": "并发任务数"
+      "concurrentTasks": "并发任务数",
+      "videoCodec": "视频编码器",
+      "videoCrf": "终合成质量 CRF",
+      "videoCrfHint": "越小画质越高、体积越大（10~34，默认 20；软编码生效）",
+      "videoPreset": "编码 Preset"
     },
     "save": "保存配置",
     "saveSuccess": "配置保存成功",
@@ -309,11 +333,41 @@
       "optional": "可选"
     },
     "desc": {
-      "llm": "配置脚本生成所用的大语言模型（25+ 提供商）",
-      "tts": "配置配音引擎、默认引擎与各服务商密钥",
+      "llm": "主力模型 + 视觉 / 文本可选覆盖（未配置的字段逐项回退）",
+      "tts": "配音默认（引擎 / 音色 / 语速）与各服务商密钥；引擎由任务音色前缀路由",
       "stock": "配置素材站 API Key（Pexels / Pixabay / Coverr）",
-      "aivideo": "配置 AI 视频生成服务（智谱 / 可灵 / MiniMax）",
+      "aivideo": "配置文生视频服务商（智谱 / 可灵 / MiniMax），与视觉理解模型无关",
       "system": "配置 FFmpeg 路径、并发任务数与存储路径"
+    },
+    "models": {
+      "card": {
+        "text": "文本模型（意图 / 脚本 / 旁白 / 解说文章 / 分段 / 字幕翻译）",
+        "vision": "视觉模型＝看图理解的多模态 LLM（混剪关键帧内容审查用；可选，留空回退主力模型；要生成视频请到「AI 视频生成」分区）"
+      },
+      "advanced": "文本模型覆盖（高级，可选）",
+      "advNote": "仅当文本类任务需要与主力模型不同的 provider / 密钥 / base_url / 型号时填写；未填写的字段回退主力模型，视觉模型不受影响。",
+      "lb": {
+        "provider": "provider",
+        "apiKey": "API Key",
+        "baseUrl": "base_url",
+        "model": "模型",
+        "engine": "引擎",
+        "voice": "音色",
+        "rate": "语速"
+      },
+      "ph": {
+        "tProviderDyn": "留空用主力（{provider}）",
+        "tApiKey": "API Key，留空继承",
+        "tBaseUrl": "OpenAI 兼容 base_url，留空继承",
+        "tModelDyn": "留空用主力（{model}）",
+        "vProviderDyn": "留空用主力模型（{provider}）",
+        "vApiKey": "API Key，留空继承主力",
+        "vBaseUrl": "base_url，留空继承主力",
+        "vModelDyn": "留空用主力模型（{model}）",
+        "tEngine": "引擎，留空按任务参数 / 音色前缀路由（如 edge / siliconflow）",
+        "tVoice": "默认音色，留空用 zh-CN-XiaoxiaoNeural",
+        "tRate": "语速倍率，0 不指定（如 1.1）"
+      }
     }
   },
   "guide": {
@@ -530,7 +584,9 @@
     "log": "日志",
     "confirm": "确认",
     "deleteSuccess": "删除成功",
-    "deleteFailed": "删除失败"
+    "deleteFailed": "删除失败",
+    "select": "选择",
+    "selectFiles": "选择文件"
   },
   "portrait": {
     "imageOnly": "请上传图片文件",
@@ -681,5 +737,8 @@
   "envBanner": {
     "title": "环境检测：{names} 未就绪，核心功能可能无法运行",
     "goto": "前往系统设置"
+  },
+  "videoMix": {
+    "subtitle": "批量视频混剪成片，AI 逐片段配旁白"
   }
 }

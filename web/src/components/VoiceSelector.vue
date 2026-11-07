@@ -27,7 +27,7 @@ import { VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { useVideoParamsStore } from '@/stores/videoParams'
 import { useI18n } from 'vue-i18n'
-import { listVoices, type VoiceItem } from '@/api/voice'
+import { listVoices, previewTextForVoice, type VoiceItem } from '@/api/voice'
 
 const store = useVideoParamsStore()
 const { t } = useI18n()
@@ -75,7 +75,7 @@ async function onPlayVoice() {
   }
   playingVoice.value = true
   try {
-    const params = new URLSearchParams({ voice: voiceName, text: t('audio.previewText') })
+    const params = new URLSearchParams({ voice: voiceName, text: previewTextForVoice(voiceName, t('audio.previewText')) })
     previewUrl.value = `/api/v1/voices/preview?${params.toString()}`
     await new Promise<void>((resolve) => {
       if (audioRef.value) {
