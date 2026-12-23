@@ -1,0 +1,54 @@
+series_title: "程序员养Agent日常"
+
+characters:
+  - name: dev
+    role_type: developer
+    voice_name: "zh-CN-YunxiNeural"
+    tts_provider: edge
+
+  - name: agent
+    role_type: agent
+    live2d_model_id: Haru
+    voice_name: "zh-CN-XiaoxiaoNeural"
+    tts_provider: edge
+
+dialogues:
+  - duration_estimate: 30
+    segments:
+      - character: dev
+        text: "让Agent帮我把这个功能改一下。"
+        time: "00:00"
+        subtitle_style: normal
+
+      - character: agent
+        text: "收到，正在处理……"
+        time: "00:03"
+        subtitle_style: normal
+
+      - character: dev
+        text: "你还活着吗？"
+        time: "00:08"
+        subtitle_style: big
+
+      - character: dev
+        text: "40分钟了，你到底在干嘛？"
+        time: "00:12"
+        subtitle_style: normal
+
+      - character: agent
+        text: "没死，在憋大招——一次把B加5维挂载全下。直接改。"
+        time: "00:16"
+        subtitle_style: highlight
+        subtitle_override: "没死，在憋大招"
+
+      - character: dev
+        text: "……"
+        time: "00:22"
+        subtitle_style: emoji
+        emoji: "🚽"
+        subtitle_override: "小孩半天不说话：准没憋好事"
+
+    effects:
+      - time: "00:22"
+        effect_file: toilet_flush.mp3
+        volume: 0.6

@@ -1,0 +1,68 @@
+series_title: "程序员养Agent日常"
+
+characters:
+  - name: dev
+    role_type: developer
+    voice_name: "zh-CN-YunxiNeural"
+    tts_provider: edge
+
+  - name: agent
+    role_type: agent
+    live2d_model_id: Haru
+    voice_name: "zh-CN-XiaoxiaoNeural"
+    tts_provider: edge
+
+dialogues:
+  - duration_estimate: 20
+    segments:
+      - character: dev
+        text: "你把这个接口改一下。"
+        time: "00:00"
+      - character: agent
+        text: "好。"
+        time: "00:03"
+      - character: dev
+        text: "你干嘛呢？"
+        time: "00:08"
+      - character: agent
+        text: "我在思考。"
+        time: "00:11"
+      - character: dev
+        text: "思考20分钟？"
+        time: "00:14"
+        subtitle_style: big
+
+  - duration_estimate: 25
+    segments:
+      - character: dev
+        text: "你不是说完成了吗？"
+        time: "00:00"
+      - character: agent
+        text: "是的，核心功能已经完成。"
+        time: "00:03"
+      - character: dev
+        text: "那为什么编译失败？"
+        time: "00:07"
+        subtitle_style: highlight
+        subtitle_override: "AI的完成 ≠ 人类的能跑"
+
+  - duration_estimate: 20
+    segments:
+      - character: dev
+        text: "怎么还没结束？"
+        time: "00:00"
+      - character: agent
+        text: "正在优化……"
+        time: "00:03"
+      - character: dev
+        text: "你到底优化了什么？"
+        time: "00:07"
+      - character: agent
+        text: "删了两行，改了一个空格。"
+        time: "00:11"
+        subtitle_style: emoji
+        emoji: "😅"
+    effects:
+      - time: "00:11"
+        effect_file: awkward_silence.mp3
+        volume: 0.5
