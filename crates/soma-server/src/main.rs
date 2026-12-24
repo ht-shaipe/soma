@@ -83,6 +83,10 @@ async fn main() -> std::io::Result<()> {
     let db_path = format!("{}/tasks.db", storage_path);
     soma_server::state::init_sqlite_store(&db_path);
 
+    // 初始化剧本驱动广告生产的模板/工作单存储（含内置 T1 seed）
+    let ad_db_path = format!("{}/ad_work.db", storage_path);
+    soma_server::ad_store::init_ad_store(&ad_db_path);
+
     // 构建监听地址
     let ip = format!(
         "{}:{}",
@@ -132,6 +136,10 @@ async fn main() -> std::io::Result<()> {
                     .service(
                         web::resource("/portraits/upload")
                             .route(web::post().to(soma_server::handler::material::upload_portrait)),
+                    )
+                    .service(
+                        web::resource("/adwork/upload")
+                            .route(web::post().to(soma_server::handler::adwork::upload_material)),
                     )
                     .service(
                         web::resource("/voices/clone")

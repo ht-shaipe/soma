@@ -259,6 +259,8 @@ export interface AppConfig {
     kling_video_model?: string
     minimax_video_api_key?: string
     minimax_video_model?: string
+    vidu_video_api_key?: string
+    vidu_video_model?: string
     video_gen_timeout?: number
   }
   ffmpeg: {

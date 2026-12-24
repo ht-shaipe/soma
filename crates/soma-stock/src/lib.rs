@@ -331,6 +331,7 @@ pub async fn generate_ai_videos(
             duration: clip_duration,
             model: None,
             image_url: portrait_image.map(|s| s.to_string()),
+            image_urls: Vec::new(),
         };
 
         log!("AI视频生成 提交任务 [{}/{}]: {} ...", idx + 1, total, term);

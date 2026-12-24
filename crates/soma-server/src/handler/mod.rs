@@ -1,5 +1,7 @@
 /// 配置处理器 - 配置读写
 pub mod config;
+/// 广告生产处理器 - 剧本驱动短视频工作单（模板/上传/硬校验/事实字段）
+pub mod adwork;
 /// 数据导出处理器 - CSV / JSON / JSONL 通用导出
 pub mod dataexport;
 /// 数字人口播视频处理器 - 口播任务创建、列表、查询、删除

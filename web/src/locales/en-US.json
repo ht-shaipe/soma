@@ -11,7 +11,8 @@
     "toolbox": "Toolbox",
     "imageStory": "Image Story",
     "groupCreate": "Create",
-    "groupManage": "Manage"
+    "groupManage": "Manage",
+    "adWork": "Ad Factory"
   },
   "script": {
     "title": "Script Settings",
@@ -71,7 +72,8 @@
     "nvenc": "NVIDIA NVENC",
     "amf": "AMD AMF",
     "qsv": "Intel QSV",
-    "videotoolbox": "macOS VideoToolbox"
+    "videotoolbox": "macOS VideoToolbox",
+    "vidu": "Vidu (Shengshu)"
   },
   "social": {
     "title": "Social Metadata",
@@ -283,7 +285,10 @@
       "minimax": "MiniMax Hailuo",
       "minimaxApiKey": "MiniMax API Key",
       "minimaxModel": "MiniMax Model",
-      "timeout": "Generation Timeout (sec)"
+      "timeout": "Generation Timeout (sec)",
+      "vidu": "Vidu (Shengshu)",
+      "viduApiKey": "Vidu API Key",
+      "viduModel": "Vidu Model"
     },
     "system": {
       "title": "System Configuration",
@@ -681,5 +686,9 @@
   "envBanner": {
     "title": "Environment check: {names} not ready — core features may fail",
     "goto": "Open Settings"
+  },
+  "adWork": {
+    "subtitle": "Collect assets by script structure, auto-compose product ads",
+    "collectSubtitle": "Upload photos/videos by slot and fill in facts"
   }
 }

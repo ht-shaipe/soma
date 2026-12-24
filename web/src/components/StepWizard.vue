@@ -246,6 +246,7 @@
                   <el-option :label="$t('video.cogvideox')" value="cogvideox" />
                   <el-option :label="$t('video.kling')" value="kling" />
                   <el-option :label="$t('video.minimax')" value="minimax" />
+                  <el-option :label="$t('video.vidu')" value="vidu" />
                   <el-option :label="$t('video.local')" value="local" />
                 </el-select>
               </div>

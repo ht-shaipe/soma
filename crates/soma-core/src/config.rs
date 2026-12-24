@@ -307,6 +307,10 @@ pub struct AppSection {
     pub minimax_video_api_key: Option<String>,
     /// MiniMax 视频生成模型名称
     pub minimax_video_model: Option<String>,
+    /// Vidu 视频生成 API 密钥（生数科技，参考生视频/主体一致性）
+    pub vidu_video_api_key: Option<String>,
+    /// Vidu 视频生成模型名称（如 viduq3-turbo / viduq3 / viduq4-preview）
+    pub vidu_video_model: Option<String>,
     /// AI 视频生成超时时间（秒），默认 300
     pub video_gen_timeout: Option<u64>,
 }

@@ -31,7 +31,12 @@ impl AiVideoProvider for ZhipuVideo {
         let mm_params = VideoGenerationParams {
             model: self.model.clone(),
             prompt: params.prompt.clone(),
-            image_url: params.image_url.clone(),
+            // 单图 Provider：显式 image_url 优先，否则从多图列表取第一张
+            image_url: params
+                .image_url
+                .clone()
+                .or_else(|| params.image_urls.first().cloned()),
+            image_urls: Vec::new(),
             size: Some(super::aspect_to_size(&params.aspect_ratio).to_string()),
             quality: Some("speed".to_string()),
             with_audio: None,

@@ -130,6 +130,10 @@ fn init_backend_common(conf_path: &str, storage_root: Option<std::path::PathBuf>
 
     let db_path = format!("{storage_path}/tasks.db");
     soma_server::state::init_sqlite_store(&db_path);
+
+    // 剧本驱动广告生产：模板/工作单存储（含内置 T1 seed）
+    let ad_db_path = format!("{storage_path}/ad_work.db");
+    soma_server::ad_store::init_ad_store(&ad_db_path);
 }
 
 /// 项目模式初始化（仅测试使用）：保持项目相对路径（conf/ 与 storage/）；
@@ -252,6 +256,7 @@ async fn api(
 async fn dispatch(module: &str, param: &RequestParameter) -> tube::Result<tube::Value> {
     match module.to_lowercase().as_str() {
         "videos" => soma_server::handler::video::distribute(param).await,
+        "adwork" => soma_server::handler::adwork::distribute(param).await,
         "tasks" => soma_server::handler::video::distribute_tasks(param).await,
         "digital_human" => soma_server::handler::digital_human::distribute(param).await,
         "dh_tasks" => soma_server::handler::digital_human::distribute_tasks(param).await,

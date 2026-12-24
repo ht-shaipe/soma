@@ -37,6 +37,8 @@ export const useConfigStore = defineStore('config', () => {
       kling_video_model: 'kling-v2-master',
       minimax_video_api_key: '',
       minimax_video_model: 'MiniMax-Hailuo-2.3',
+      vidu_video_api_key: '',
+      vidu_video_model: 'viduq3-turbo',
       video_gen_timeout: 300,
     },
     ffmpeg: {

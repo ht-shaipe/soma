@@ -4,6 +4,7 @@
 //! - 智谱 CogVideoX（含免费模型 cogvideox-flash）
 //! - 可灵 Kling（快手）
 //! - MiniMax 海螺
+//! - Vidu（生数科技，参考生视频/多图主体一致性，音画同出）
 //!
 //! 所有提供商均采用异步任务模式：提交生成请求 → 轮询任务状态 → 下载视频文件。
 //! 底层 HTTP 调用委托给 ai-llm-kit，本模块仅做业务层类型转换和桥接。
@@ -13,6 +14,7 @@ use soma_core::error::SomaError;
 
 pub mod kling;
 pub mod minimax;
+pub mod vidu;
 pub mod zhipu;
 
 pub use ai_llm_kit::multi_modal::aspect_to_size;
@@ -26,6 +28,9 @@ pub struct VideoGenParams {
     pub model: Option<String>,
     /// 参考图片 URL（图生视频模式，如人像口播）
     pub image_url: Option<String>,
+    /// 多张参考图（URL 或本地文件路径），参考生视频模式（如固定人设主播多场景）
+    /// Vidu 等支持多图主体一致性的提供商使用；单图提供商取第一张或忽略
+    pub image_urls: Vec<String>,
 }
 
 /// AI 视频生成任务状态
@@ -136,6 +141,22 @@ pub fn create_provider(
                 .as_deref()
                 .unwrap_or("MiniMax-Hailuo-2.3");
             Ok(Box::new(minimax::MinimaxVideo::new(api_key, model)))
+        }
+        "vidu" => {
+            let api_key = conf
+                .app
+                .vidu_video_api_key
+                .as_deref()
+                .unwrap_or("");
+            if api_key.is_empty() {
+                return Err(SomaError::VideoGen("Vidu 视频 API Key 未配置".into()));
+            }
+            let model = conf
+                .app
+                .vidu_video_model
+                .as_deref()
+                .unwrap_or("viduq3-turbo");
+            Ok(Box::new(vidu::ViduVideo::new(api_key, model)))
         }
         _ => Err(SomaError::VideoGen(format!(
             "不支持的AI视频生成提供商: {}",

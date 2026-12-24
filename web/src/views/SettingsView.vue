@@ -272,6 +272,20 @@
                 </el-select>
               </div>
             </el-collapse-item>
+            <el-collapse-item :title="$t('settings.aivideo.vidu')" name="vidu">
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.aivideo.viduApiKey') }}</div>
+                <el-input v-model="viduVideoApiKey" type="password" show-password />
+              </div>
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.aivideo.viduModel') }}</div>
+                <el-select v-model="viduVideoModel" style="width: 100%">
+                  <el-option label="viduq3-turbo (快速/性价比)" value="viduq3-turbo" />
+                  <el-option label="viduq3 (智能切镜/多机位)" value="viduq3" />
+                  <el-option label="viduq4-preview (旗舰预览版)" value="viduq4-preview" />
+                </el-select>
+              </div>
+            </el-collapse-item>
           </el-collapse>
           <div class="form-row" style="margin-top: 12px">
             <div class="form-label">{{ $t('settings.aivideo.timeout') }}</div>
@@ -429,6 +443,8 @@ const klingSecretKey = ref(configStore.config.aivideo?.kling_secret_key || '')
 const klingVideoModel = ref(configStore.config.aivideo?.kling_video_model || 'kling-v2-master')
 const minimaxVideoApiKey = ref(configStore.config.aivideo?.minimax_video_api_key || '')
 const minimaxVideoModel = ref(configStore.config.aivideo?.minimax_video_model || 'MiniMax-Hailuo-2.3')
+const viduVideoApiKey = ref(configStore.config.aivideo?.vidu_video_api_key || '')
+const viduVideoModel = ref(configStore.config.aivideo?.vidu_video_model || 'viduq3-turbo')
 const videoGenTimeout = ref(configStore.config.aivideo?.video_gen_timeout || 300)
 
 // 系统
@@ -465,6 +481,8 @@ watch(() => configStore.config, (cfg) => {
   klingVideoModel.value = cfg.aivideo?.kling_video_model || 'kling-v2-master'
   minimaxVideoApiKey.value = cfg.aivideo?.minimax_video_api_key || ''
   minimaxVideoModel.value = cfg.aivideo?.minimax_video_model || 'MiniMax-Hailuo-2.3'
+  viduVideoApiKey.value = cfg.aivideo?.vidu_video_api_key || ''
+  viduVideoModel.value = cfg.aivideo?.vidu_video_model || 'viduq3-turbo'
   videoGenTimeout.value = cfg.aivideo?.video_gen_timeout || 300
   ffmpegPath.value = cfg.ffmpeg.path
   ffmpegThreads.value = cfg.ffmpeg.threads
@@ -509,7 +527,7 @@ const ttsOk = computed(() => {
   return true
 })
 const stockOk = computed(() => !!pexelsApiKey.value.trim() || !!pixabayApiKey.value.trim() || !!coverrApiKey.value.trim())
-const aivideoOk = computed(() => !!zhipuVideoApiKey.value.trim() || !!klingAccessKey.value.trim() || !!minimaxVideoApiKey.value.trim())
+const aivideoOk = computed(() => !!zhipuVideoApiKey.value.trim() || !!klingAccessKey.value.trim() || !!minimaxVideoApiKey.value.trim() || !!viduVideoApiKey.value.trim())
 const systemOk = computed(() => !!ffmpegPath.value.trim())
 
 // 分区状态（响应式，供徽标与导航使用）
@@ -544,7 +562,9 @@ function formSnapshot(): string {
       zhipu_video_api_key: zhipuVideoApiKey.value, zhipu_video_model: zhipuVideoModel.value,
       kling_access_key: klingAccessKey.value, kling_secret_key: klingSecretKey.value,
       kling_video_model: klingVideoModel.value, minimax_video_api_key: minimaxVideoApiKey.value,
-      minimax_video_model: minimaxVideoModel.value, video_gen_timeout: videoGenTimeout.value,
+      minimax_video_model: minimaxVideoModel.value,
+      vidu_video_api_key: viduVideoApiKey.value, vidu_video_model: viduVideoModel.value,
+      video_gen_timeout: videoGenTimeout.value,
     },
     { path: ffmpegPath.value, threads: ffmpegThreads.value },
     { storage_path: storagePath.value, concurrent_tasks: concurrentTasks.value },

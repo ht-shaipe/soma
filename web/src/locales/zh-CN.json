@@ -11,7 +11,8 @@
     "toolbox": "工具箱",
     "imageStory": "图片故事",
     "groupCreate": "创作",
-    "groupManage": "管理"
+    "groupManage": "管理",
+    "adWork": "广告工厂"
   },
   "script": {
     "title": "文案设置",
@@ -71,7 +72,8 @@
     "nvenc": "NVIDIA NVENC",
     "amf": "AMD AMF",
     "qsv": "Intel QSV",
-    "videotoolbox": "macOS VideoToolbox"
+    "videotoolbox": "macOS VideoToolbox",
+    "vidu": "Vidu（生数科技）"
   },
   "social": {
     "title": "社交元数据",
@@ -283,7 +285,10 @@
       "minimax": "MiniMax 海螺",
       "minimaxApiKey": "MiniMax API Key",
       "minimaxModel": "MiniMax 模型",
-      "timeout": "生成超时(秒)"
+      "timeout": "生成超时(秒)",
+      "vidu": "Vidu（生数科技）",
+      "viduApiKey": "Vidu API Key",
+      "viduModel": "Vidu 模型"
     },
     "system": {
       "title": "系统配置",
@@ -681,5 +686,9 @@
   "envBanner": {
     "title": "环境检测：{names} 未就绪，核心功能可能无法运行",
     "goto": "前往系统设置"
+  },
+  "adWork": {
+    "subtitle": "按剧本结构采集素材，自动合成产品广告",
+    "collectSubtitle": "按分镜槽位上传照片/视频，填写事实信息"
   }
 }

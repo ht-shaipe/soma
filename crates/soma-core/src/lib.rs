@@ -24,6 +24,8 @@ pub mod signing;
 pub mod subtitle;
 /// 工具函数模块，提供路径处理、字符串分割、SRT 生成等通用工具
 pub mod utils;
+/// 剧本驱动广告生产模块：结构模板、采集工作单、槽位规则与素材硬校验
+pub mod workorder;
 
 /// 重新导出应用配置结构体，方便外部直接使用
 pub use config::AppConfig;

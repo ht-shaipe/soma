@@ -41,6 +41,10 @@ kling_secret_key = ""
 kling_video_model = "kling-v2-master"
 minimax_video_api_key = ""
 minimax_video_model = "MiniMax-Hailuo-2.3"
+# Vidu（生数科技）参考生视频：多图主体一致性（人物+场景+产品），音画同出
+# 申请地址：https://platform.vidu.cn
+vidu_video_api_key = ""
+vidu_video_model = "viduq3-turbo"
 video_gen_timeout = 300
 
 [whisper]

@@ -24,6 +24,18 @@ const router = createRouter({
       meta: { titleKey: 'nav.imageStory', subtitleKey: 'imageStory.subtitle' },
     },
     {
+      path: '/adwork',
+      name: 'adwork',
+      component: () => import('@/views/AdWorkView.vue'),
+      meta: { titleKey: 'nav.adWork', subtitleKey: 'adWork.subtitle' },
+    },
+    {
+      path: '/adwork/:id',
+      name: 'adwork-collect',
+      component: () => import('@/views/AdCollectView.vue'),
+      meta: { titleKey: 'nav.adWork', subtitleKey: 'adWork.collectSubtitle' },
+    },
+    {
       path: '/tasks',
       name: 'tasks',
       component: () => import('@/views/TasksView.vue'),

@@ -35,6 +35,7 @@ pub async fn api_handler(
     // 根据 module 名称分发到对应 handler
     let res = match param.module.to_lowercase().as_str() {
         "videos" => crate::handler::video::distribute(&param).await,
+        "adwork" => crate::handler::adwork::distribute(&param).await,
         "tasks" => crate::handler::video::distribute_tasks(&param).await,
         "digital_human" => crate::handler::digital_human::distribute(&param).await,
         "dh_tasks" => crate::handler::digital_human::distribute_tasks(&param).await,

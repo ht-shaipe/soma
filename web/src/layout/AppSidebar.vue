@@ -16,6 +16,10 @@
         <el-icon><Picture /></el-icon>
         <span>{{ $t('nav.imageStory') }}</span>
       </router-link>
+      <router-link to="/adwork" class="nav-item" :class="{ 'is-active': isActive('/adwork') }">
+        <el-icon><Film /></el-icon>
+        <span>{{ $t('nav.adWork') }}</span>
+      </router-link>
       <router-link to="/toolbox" class="nav-item" :class="{ 'is-active': isActive('/toolbox') }">
         <el-icon><Suitcase /></el-icon>
         <span>{{ $t('nav.toolbox') }}</span>
@@ -46,7 +50,7 @@
 
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { VideoCamera, List, Setting, QuestionFilled, Picture, Suitcase } from '@element-plus/icons-vue'
+import { VideoCamera, List, Setting, QuestionFilled, Picture, Suitcase, Film } from '@element-plus/icons-vue'
 
 const route = useRoute()
 
