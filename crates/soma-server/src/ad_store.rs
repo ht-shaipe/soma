@@ -5,7 +5,10 @@
 //! - ad_projects   采集工作单实例
 //! - ad_materials  上传素材记录
 use lazy_static::lazy_static;
-use soma_core::workorder::{AdProject, ProjectMaterial, ScriptTemplate, STATUS_READY, VALIDATION_REJECT};
+use soma_core::render::AdRender;
+use soma_core::workorder::{
+    AdProject, AdSegment, ProjectMaterial, ScriptTemplate, STATUS_READY, VALIDATION_REJECT,
+};
 use std::sync::Mutex;
 
 /// 广告工作单存储的全局句柄
@@ -72,7 +75,35 @@ impl AdStore {
                 data TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_ad_materials_project ON ad_materials(project_id);",
+            CREATE INDEX IF NOT EXISTS idx_ad_materials_project ON ad_materials(project_id);
+            CREATE TABLE IF NOT EXISTS ad_segments (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                segment_key TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_ad_segments_project_segment
+                ON ad_segments(project_id, segment_key);
+            CREATE TABLE IF NOT EXISTS ad_renders (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                status TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_renders_project ON ad_renders(project_id);
+            CREATE TABLE IF NOT EXISTS ad_reviews (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                decision TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_reviews_project ON ad_reviews(project_id);",
         )
         .map_err(|e| format!("SQLite 建表失败: {}", e))?;
         Ok(Self {
@@ -80,28 +111,58 @@ impl AdStore {
         })
     }
 
-    /// 播种内置模板（已存在同 id 模板则跳过，不覆盖用户改动）
+    /// 播种内置模板。
+    ///
+    /// - 首次：直接插入
+    /// - 已存在且版本仍是未改动的内置旧版（"1.0.0"）：随代码升级到新版（v3 §8-1 音轨修订）
+    /// - 已存在且版本不同（用户改过）：跳过，不覆盖用户改动
     fn seed_builtin_templates(&self) -> Result<(), String> {
         let t1 = soma_core::workorder::t1_product_ad_seed();
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let exists: bool = conn
+        let existing: Option<String> = conn
             .query_row(
-                "SELECT COUNT(*) FROM ad_templates WHERE id = ?1",
+                "SELECT data FROM ad_templates WHERE id = ?1",
                 rusqlite::params![t1.id],
-                |row| row.get::<_, i64>(0),
+                |row| row.get::<_, String>(0),
             )
-            .map(|n| n > 0)
-            .map_err(|e| e.to_string())?;
-        if exists {
-            return Ok(());
+            .map(Some)
+            .or_else(|e| match e {
+                rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                other => Err(other.to_string()),
+            })?;
+        match existing {
+            None => {
+                let data = serde_json::to_string(&t1).map_err(|e| e.to_string())?;
+                conn.execute(
+                    "INSERT INTO ad_templates (id, data, updated_at) VALUES (?1, ?2, ?3)",
+                    rusqlite::params![t1.id, data, now_iso()],
+                )
+                .map_err(|e| e.to_string())?;
+                log::info!("内置模板 {} 已播种", t1.id);
+            }
+            Some(data) => {
+                let version = serde_json::from_str::<serde_json::Value>(&data)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("version")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string())
+                    });
+                if version.as_deref() == Some("1.0.0") {
+                    let new_data = serde_json::to_string(&t1).map_err(|e| e.to_string())?;
+                    conn.execute(
+                        "UPDATE ad_templates SET data = ?1, updated_at = ?2 WHERE id = ?3",
+                        rusqlite::params![new_data, now_iso(), t1.id],
+                    )
+                    .map_err(|e| e.to_string())?;
+                    log::info!(
+                        "内置模板 {} 从 1.0.0 升级到 {}（音轨规则 §8-1）",
+                        t1.id,
+                        t1.version
+                    );
+                }
+            }
         }
-        let data = serde_json::to_string(&t1).map_err(|e| e.to_string())?;
-        conn.execute(
-            "INSERT INTO ad_templates (id, data, updated_at) VALUES (?1, ?2, ?3)",
-            rusqlite::params![t1.id, data, now_iso()],
-        )
-        .map_err(|e| e.to_string())?;
-        log::info!("内置模板 {} 已播种", t1.id);
         Ok(())
     }
 
@@ -223,8 +284,13 @@ impl AdStore {
 
     pub fn delete_project(&self, id: &str) -> Result<bool, String> {
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM ad_materials WHERE project_id = ?1", rusqlite::params![id])
+            for table in ["ad_materials", "ad_segments", "ad_renders", "ad_reviews"] {
+                conn.execute(
+                    &format!("DELETE FROM {} WHERE project_id = ?1", table),
+                    rusqlite::params![id],
+                )
                 .map_err(|e| e.to_string())?;
+            }
             let n = conn
                 .execute("DELETE FROM ad_projects WHERE id = ?1", rusqlite::params![id])
                 .map_err(|e| e.to_string())?;
@@ -294,6 +360,205 @@ impl AdStore {
         }
         Ok(material)
     }
+
+    pub fn update_material(&self, material: &ProjectMaterial) -> Result<(), String> {
+        let data = serde_json::to_string(material).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE ad_materials SET data = ?1 WHERE id = ?2",
+                rusqlite::params![data, material.id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    // ===== 分镜段（M2：AI 段生成 / 实拍段绑定） =====
+
+    pub fn get_segment(&self, project_id: &str, segment_key: &str) -> Result<Option<AdSegment>, String> {
+        self.with_conn(|conn| {
+            let data: Option<String> = conn
+                .query_row(
+                    "SELECT data FROM ad_segments WHERE project_id = ?1 AND segment_key = ?2",
+                    rusqlite::params![project_id, segment_key],
+                    |row| row.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+        })
+    }
+
+    pub fn list_segments(&self, project_id: &str) -> Result<Vec<AdSegment>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data FROM ad_segments WHERE project_id = ?1 ORDER BY created_at")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for data in rows.flatten() {
+                match serde_json::from_str::<AdSegment>(&data) {
+                    Ok(s) => list.push(s),
+                    Err(e) => log::error!("分镜段记录反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    /// 插入或更新分镜段（唯一索引 project_id+segment_key，单段重生成是更新而非追加）
+    pub fn upsert_segment(&self, seg: &AdSegment) -> Result<(), String> {
+        let data = serde_json::to_string(seg).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_segments (id, project_id, segment_key, data, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
+                 ON CONFLICT(project_id, segment_key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at",
+                rusqlite::params![seg.id, seg.project_id, seg.segment_key, data, seg.created_at, seg.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    // ===== 渲染批次（M3） =====
+
+    /// 插入渲染批次（run_id 为主键）
+    pub fn insert_render(&self, render: &AdRender) -> Result<(), String> {
+        let data = serde_json::to_string(render).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_renders (id, project_id, status, data, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    render.id,
+                    render.project_id,
+                    render.status,
+                    data,
+                    render.created_at,
+                    render.updated_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// 更新渲染批次（状态/阶段/进度/QC/失败原因），自动刷新 updated_at
+    pub fn update_render(&self, render: &AdRender) -> Result<(), String> {
+        let mut r = render.clone();
+        r.updated_at = now_iso();
+        let data = serde_json::to_string(&r).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE ad_renders SET status = ?1, data = ?2, updated_at = ?3 WHERE id = ?4",
+                rusqlite::params![r.status, data, r.updated_at, r.id],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// 读取渲染批次
+    pub fn get_render(&self, id: &str) -> Result<Option<AdRender>, String> {
+        self.with_conn(|conn| {
+            let data: Option<String> = conn
+                .query_row(
+                    "SELECT data FROM ad_renders WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+        })
+    }
+
+    /// 工作单的渲染批次列表（新 → 旧）
+    pub fn list_renders(&self, project_id: &str) -> Result<Vec<AdRender>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data FROM ad_renders WHERE project_id = ?1 ORDER BY created_at DESC")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for data in rows.flatten() {
+                match serde_json::from_str::<AdRender>(&data) {
+                    Ok(r) => list.push(r),
+                    Err(e) => log::error!("渲染批次反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    /// 工作单仍在渲染中的批次（用于防重复发起）
+    pub fn active_render(&self, project_id: &str) -> Result<Option<AdRender>, String> {
+        Ok(self.list_renders(project_id)?.into_iter().find(|r| {
+            r.status == soma_core::render::RENDER_STATUS_QUEUED
+                || r.status == soma_core::render::RENDER_STATUS_RENDERING
+        }))
+    }
+
+    // ===== 验收记录（M3 双签） =====
+
+    /// 插入验收记录
+    pub fn insert_review(&self, review: &soma_core::render::AdReview) -> Result<(), String> {
+        let data = serde_json::to_string(review).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_reviews (id, project_id, run_id, decision, data, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                rusqlite::params![
+                    review.id,
+                    review.project_id,
+                    review.run_id,
+                    review.decision,
+                    data,
+                    review.created_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// 工作单的验收记录（新 → 旧）
+    pub fn list_reviews(&self, project_id: &str) -> Result<Vec<soma_core::render::AdReview>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data FROM ad_reviews WHERE project_id = ?1 ORDER BY created_at DESC")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for data in rows.flatten() {
+                match serde_json::from_str::<soma_core::render::AdReview>(&data) {
+                    Ok(r) => list.push(r),
+                    Err(e) => log::error!("验收记录反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+}
+
+/// 取工作单生效模板：建单快照优先（v3 §2.1），无快照的存量单回落模板表
+pub fn effective_template(project: &AdProject) -> Result<ScriptTemplate, String> {
+    if let Some(snap) = &project.template_snapshot {
+        return Ok(snap.clone());
+    }
+    with_ad_store(|s| s.get_template(&project.template_id))?
+        .ok_or_else(|| format!("模板 {} 不存在", project.template_id))
 }
 
 /// 拿到全局存储；未初始化时返回错误（handler 层转成用户可读文案）
@@ -305,18 +570,27 @@ pub fn with_ad_store<T>(f: impl FnOnce(&AdStore) -> Result<T, String>) -> Result
     }
 }
 
-/// 依据素材与事实字段重算项目状态并落库（上传/删除素材、更新事实后调用）
+/// 依据素材与事实字段重算工作单状态并落库（上传/删除素材、更新事实后调用）
+///
+/// v3 §1.7：collecting → ready 迁移时触发运营通知（失败只落日志，不阻塞状态迁移）
 pub fn recompute_and_save_project_status(project_id: &str) -> Result<AdProject, String> {
     let project = with_ad_store(|s| s.get_project(project_id))?
         .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
-    let template = with_ad_store(|s| s.get_template(&project.template_id))?
-        .ok_or_else(|| format!("模板 {} 不存在", project.template_id))?;
+    let template = effective_template(&project)?;
     let materials = with_ad_store(|s| s.list_materials(project_id))?;
     let (is_ready, _) =
         soma_core::workorder::check_readiness(&template, &project, &materials);
     let mut p = project;
+    let old_status = p.status.clone();
     p.status = soma_core::workorder::recompute_status(&p.status, is_ready);
     with_ad_store(|s| s.update_project(&p))?;
+    if p.status == STATUS_READY && old_status != STATUS_READY {
+        crate::service::notify_hook::fire_adwork_event(
+            "素材齐了，待分镜".to_string(),
+            format!("「{}」素材齐备，进入分镜台确认", p.name),
+            None,
+        );
+    }
     Ok(p)
 }
 
@@ -324,8 +598,7 @@ pub fn recompute_and_save_project_status(project_id: &str) -> Result<AdProject, 
 pub fn slot_coverage(project_id: &str) -> Result<(usize, usize), String> {
     let project = with_ad_store(|s| s.get_project(project_id))?
         .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
-    let template = with_ad_store(|s| s.get_template(&project.template_id))?
-        .ok_or_else(|| format!("模板 {} 不存在", project.template_id))?;
+    let template = effective_template(&project)?;
     let materials = with_ad_store(|s| s.list_materials(project_id))?;
     let total: usize = template
         .segments
@@ -356,6 +629,7 @@ pub fn project_status_label(status: &str) -> &'static str {
         "storyboarding" => "分镜确认中",
         "rendering" => "合成中",
         "done" => "已完成",
+        "accepted" => "已验收",
         "failed" => "失败",
         _ => "未知",
     }

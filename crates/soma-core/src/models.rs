@@ -517,8 +517,8 @@ pub const PUNCTUATIONS: &[&str] = &[
 
 /// 支持的视频文件扩展名
 pub const FILE_TYPE_VIDEOS: &[&str] = &["mp4", "mov", "mkv", "webm"];
-/// 支持的图片文件扩展名
-pub const FILE_TYPE_IMAGES: &[&str] = &["jpg", "jpeg", "png", "bmp"];
+/// 支持的图片文件扩展名（v3：heic/heif 为 iPhone 默认格式，webp 常见于安卓，统一在 adwork 上传端转码为 jpg）
+pub const FILE_TYPE_IMAGES: &[&str] = &["jpg", "jpeg", "png", "bmp", "heic", "heif", "webp"];
 
 /// 数字人口播视频生成任务参数，由用户提交时传入
 ///

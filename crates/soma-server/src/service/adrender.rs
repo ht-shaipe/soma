@@ -1,0 +1,1122 @@
+//! 广告成片渲染编排（M3 §5）：分镜编译 → Stage A/B/C → QC → 双签验收
+//!
+//! 约定：
+//! - 渲染在独立后台线程执行，进度写回 `ad_renders`，前端轮询 `render_get`
+//! - 逐段产物落盘（stage_a/{key}.mp4、audio/{key}.wav、subs/*.png），单段重生成只重跑该段
+//! - QC 任一断言失败 → 批次 failed + 项目 failed，报告落 `qc.json` 并写回批次记录
+//! - 音轨互斥（§8-1）：ai_host 用视频原声；live/narration_over_live 有 tts_copy_key 用 TTS 旁白
+
+use soma_core::error::SomaError;
+use soma_core::render::{
+    build_cues_from_copy, AdRender, AdReview, QcReport, RenderPlan, SegmentAudioPlan,
+    SegmentRenderPlan, AUDIO_SOURCE_NONE, AUDIO_SOURCE_TTS, AUDIO_SOURCE_VIDEO,
+    RENDER_STAGE_AUDIO, RENDER_STAGE_DONE, RENDER_STAGE_MUX, RENDER_STAGE_PREPARE,
+    RENDER_STAGE_QC, RENDER_STAGE_VIDEO, RENDER_STATUS_FAILED, RENDER_STATUS_RENDERING,
+    RENDER_STATUS_SUCCESS, REVIEW_DECISION_ACCEPT,
+    REVIEW_DECISION_REJECT,
+};
+use soma_core::workorder::{
+    count_copy_chars, AdProject, ProjectMaterial, ScriptTemplate, SEG_STATUS_READY,
+    SEG_TYPE_AI_HOST, STATUS_ACCEPTED, STATUS_DONE, STATUS_FAILED, STATUS_RENDERING,
+    STATUS_STORYBOARDING, VALIDATION_REJECT, VALIDATION_WARN,
+};
+use soma_core::{utils, models};
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+
+use crate::ad_store;
+use crate::service::notify_hook::fire_adwork_event;
+
+/// 字幕单行最大字数（9:16 竖屏；横屏可再放宽）
+const SUBTITLE_MAX_CHARS: usize = 14;
+/// 文案硬拦截倍率（超预算 1.15 倍不允许开始合成）
+const COPY_HARD_LIMIT: f64 = 1.15;
+/// 段时长容差（秒）
+const DURATION_TOLERANCE_SECS: f64 = 1.0;
+/// 成片总时长容差（相对 Σtarget 的比例 + 固定余量）
+const TOTAL_TOLERANCE_RATIO: f64 = 1.05;
+const TOTAL_TOLERANCE_SECS: f64 = 2.0;
+
+/// 开始合成前的就绪检查结果
+#[derive(serde::Serialize, Clone, Debug)]
+pub struct RenderPrecheck {
+    /// 阻塞项（非空则不允许开始合成）
+    pub blockers: Vec<String>,
+    /// 非阻塞提醒
+    pub warnings: Vec<String>,
+    /// 预估成本（积分；0 = 未配置单价）
+    pub cost_estimate: i64,
+    /// 参与渲染的 AI 段数
+    pub ai_segment_count: usize,
+    /// 计划总时长（秒）
+    pub total_duration_secs: f64,
+    /// 是否可开始合成
+    pub can_start: bool,
+    /// 进行中的批次（有则直接复用，不重复发起）
+    pub active_run_id: Option<String>,
+}
+
+/// 分段音频来源描述（计划阶段解析，执行阶段消费）
+fn tts_voice() -> String {
+    crate::config::Config::get()
+        .app
+        .app
+        .ad_tts_voice
+        .clone()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "zh-CN-XiaoxiaoNeural".to_string())
+}
+
+fn storage_root() -> String {
+    crate::config::Config::get()
+        .app
+        .get_storage_path()
+        .to_string()
+}
+
+fn now() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
+
+fn bridge<F: Future>(fut: F) -> Result<F::Output, SomaError> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| SomaError::VideoGen(format!("tokio runtime 创建失败: {}", e)))?;
+    let local = tokio::task::LocalSet::new();
+    Ok(local.block_on(&rt, fut))
+}
+
+/// 当前段绑定的实拍素材：优先 `material_id`，否则该段任一视频槽位最新非拒收素材
+fn resolve_live_material(
+    project_id: &str,
+    segment_key: &str,
+    bound_material_id: Option<&str>,
+    materials: &[ProjectMaterial],
+) -> Option<ProjectMaterial> {
+    if let Some(id) = bound_material_id {
+        if let Some(m) = materials
+            .iter()
+            .find(|m| m.id == id && m.validation.status != VALIDATION_REJECT)
+        {
+            return Some(m.clone());
+        }
+        let _ = project_id;
+    }
+    materials
+        .iter()
+        .filter(|m| {
+            m.segment_key == segment_key
+                && m.kind == soma_core::workorder::SLOT_KIND_VIDEO
+                && m.validation.status != VALIDATION_REJECT
+        })
+        .max_by(|a, b| a.created_at.cmp(&b.created_at))
+        .cloned()
+}
+
+/// 编译渲染计划：模板 + 工作单 + 素材 + 分镜记录 → RenderPlan
+///
+/// 返回 (计划, 阻塞项, 警告, AI 段数)。阻塞项非空时计划不可用于渲染。
+fn build_plan(
+    project: &AdProject,
+    template: &ScriptTemplate,
+    materials: &[ProjectMaterial],
+    segments: &[soma_core::workorder::AdSegment],
+    run_id: &str,
+) -> Result<(RenderPlan, Vec<String>, Vec<String>, usize), String> {
+    let aspect = project.effective_aspect_ratio().to_string();
+    let (width, height) = models::VideoAspect::from_str(&aspect)
+        .unwrap_or(models::VideoAspect::Portrait)
+        .to_resolution();
+    let storage = storage_root();
+    let work_dir = PathBuf::from(&storage)
+        .join("adwork")
+        .join(&project.id)
+        .to_string_lossy()
+        .to_string();
+    let output_path = PathBuf::from(&work_dir)
+        .join("final")
+        .join(format!("{}.mp4", run_id))
+        .to_string_lossy()
+        .to_string();
+
+    let seg_by_key: BTreeMap<&str, &soma_core::workorder::AdSegment> = segments
+        .iter()
+        .map(|s| (s.segment_key.as_str(), s))
+        .collect();
+
+    let mut blockers: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut plans: Vec<SegmentRenderPlan> = Vec::new();
+    let mut ai_count = 0usize;
+    let mut offset = 0.0_f64;
+
+    for seg in &template.segments {
+        let target = seg.target_duration_secs;
+        let record = seg_by_key.get(seg.key.as_str()).copied();
+
+        // ── 源视频 ──
+        let video_path: String = if seg.seg_type == SEG_TYPE_AI_HOST {
+            ai_count += 1;
+            match record {
+                Some(r) if r.status == SEG_STATUS_READY => match r.ai_video_path.clone() {
+                    Some(p) if Path::new(&p).exists() => p,
+                    _ => {
+                        blockers.push(format!("段「{}」AI 视频文件缺失，请重新生成", seg.title));
+                        String::new()
+                    }
+                },
+                _ => {
+                    blockers.push(format!("段「{}」AI 视频未就绪，请先生成", seg.title));
+                    String::new()
+                }
+            }
+        } else {
+            let bound = record.and_then(|r| r.material_id.as_deref());
+            match resolve_live_material(&project.id, &seg.key, bound, materials) {
+                Some(m) => {
+                    if m.validation.status == VALIDATION_WARN && !m.approved {
+                        blockers.push(format!(
+                            "段「{}」素材待复核（{}），请运营在分镜台确认",
+                            seg.title, m.original_name
+                        ));
+                    }
+                    m.file_path.clone()
+                }
+                None => {
+                    blockers.push(format!("段「{}」缺实拍素材", seg.title));
+                    String::new()
+                }
+            }
+        };
+
+        // ── 源时长与补拍判定 ──
+        let source_duration = if video_path.is_empty() {
+            None
+        } else {
+            match soma_core::workorder::probe_media(&video_path) {
+                Ok(p) => p.duration_secs,
+                Err(e) => {
+                    blockers.push(format!("段「{}」素材无法读取：{}", seg.title, e));
+                    None
+                }
+            }
+        };
+        if let Some(src) = source_duration {
+            if src + 0.05 < target * 0.85 {
+                blockers.push(format!(
+                    "段「{}」素材时长 {:.1}s 不足目标 {:.1}s（缺口超过 15%），请补拍",
+                    seg.title, src, target
+                ));
+            }
+        }
+        let speed = match source_duration {
+            Some(src) if src > 0.0 && src < target => (src / target).clamp(0.85, 1.0),
+            _ => 1.0,
+        };
+
+        // ── 文案 / 字幕 / 音轨 ──
+        let copy_text: String = seg
+            .copy_fields
+            .iter()
+            .filter_map(|cf| project.copy_values.get(&cf.key))
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join("，");
+
+        for cf in &seg.copy_fields {
+            if let Some(budget) = cf.char_budget {
+                let text = project.copy_values.get(&cf.key).cloned().unwrap_or_default();
+                let chars = count_copy_chars(&text);
+                if chars as f64 > budget as f64 * COPY_HARD_LIMIT {
+                    blockers.push(format!(
+                        "段「{}」文案「{}」{} 字，超过预算 {} 字（上限 {:.0} 字），请先精简",
+                        seg.title,
+                        cf.label,
+                        chars,
+                        budget,
+                        budget as f64 * COPY_HARD_LIMIT
+                    ));
+                } else if chars > budget as usize {
+                    warnings.push(format!(
+                        "段「{}」文案「{}」{} 字略超预算 {} 字，成片旁白可能偏长",
+                        seg.title, cf.label, chars, budget
+                    ));
+                }
+            }
+        }
+
+        let mut subtitles = if copy_text.is_empty() {
+            Vec::new()
+        } else {
+            build_cues_from_copy(&copy_text, target, SUBTITLE_MAX_CHARS)
+        };
+        for cue in &mut subtitles {
+            cue.start_secs += offset;
+            cue.end_secs += offset;
+        }
+        if subtitles.is_empty() {
+            warnings.push(format!("段「{}」无文案，成片该段无字幕", seg.title));
+        }
+
+        let audio = if seg.seg_type == SEG_TYPE_AI_HOST {
+            SegmentAudioPlan {
+                source: AUDIO_SOURCE_VIDEO.to_string(),
+                tts_text: None,
+                tts_path: None,
+                delay_ms: 0,
+                volume: 1.0,
+            }
+        } else if seg.tts_copy_key.is_some() && !copy_text.is_empty() {
+            SegmentAudioPlan {
+                source: AUDIO_SOURCE_TTS.to_string(),
+                tts_text: Some(copy_text.clone()),
+                tts_path: None,
+                delay_ms: 200,
+                volume: 1.0,
+            }
+        } else {
+            SegmentAudioPlan {
+                source: AUDIO_SOURCE_VIDEO.to_string(),
+                tts_text: None,
+                tts_path: None,
+                delay_ms: 0,
+                volume: 1.0,
+            }
+        };
+
+        plans.push(SegmentRenderPlan {
+            segment_key: seg.key.clone(),
+            title: seg.title.clone(),
+            seg_type: seg.seg_type.clone(),
+            video_path,
+            target_duration_secs: target,
+            source_duration_secs: source_duration,
+            trim_start_secs: 0.0,
+            speed,
+            audio,
+            subtitles,
+            endcard_png: None,
+            fade_in_secs: 0.2,
+            fade_out_secs: 0.25,
+        });
+        offset += target;
+    }
+
+    let conf = crate::config::Config::get();
+    let bgm_path = conf
+        .app
+        .app
+        .ad_bgm_path
+        .clone()
+        .filter(|p| !p.trim().is_empty() && Path::new(p).exists());
+    if conf
+        .app
+        .app
+        .ad_bgm_path
+        .as_ref()
+        .map(|p| !p.trim().is_empty() && !Path::new(p).exists())
+        .unwrap_or(false)
+    {
+        warnings.push("配置的配乐文件不存在，成片按无配乐处理".to_string());
+    }
+
+    let plan = RenderPlan {
+        project_id: project.id.clone(),
+        run_id: run_id.to_string(),
+        aspect_ratio: aspect,
+        width,
+        height,
+        fps: 30,
+        segments: plans,
+        bgm_path,
+        bgm_volume: conf.app.app.ad_bgm_volume.unwrap_or(0.3).clamp(0.0, 1.0),
+        work_dir,
+        output_path,
+    };
+    Ok((plan, blockers, warnings, ai_count))
+}
+
+/// 开始合成前的就绪检查（前端在「开始合成」前调用，也可单独展示 blockers）
+pub fn precheck(project_id: &str) -> Result<RenderPrecheck, String> {
+    let project = ad_store::with_ad_store(|s| s.get_project(project_id))?
+        .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
+    let template = ad_store::effective_template(&project)?;
+    let materials = ad_store::with_ad_store(|s| s.list_materials(project_id))?;
+    let segments = ad_store::with_ad_store(|s| s.list_segments(project_id))?;
+    let active = ad_store::with_ad_store(|s| s.active_render(project_id))?;
+    let active_run_id = active.as_ref().map(|r| r.id.clone());
+
+    let (plan, mut blockers, warnings, ai_count) =
+        build_plan(&project, &template, &materials, &segments, "precheck")?;
+
+    if let Some(run) = &active {
+        blockers.push(format!("已有合成任务进行中（{}），请等待完成", run.id));
+    }
+    if project.status == STATUS_ACCEPTED {
+        blockers.push("工作单已验收（accepted），如需重做成片请先打回到分镜台".to_string());
+    }
+
+    let unit = crate::config::Config::get()
+        .app
+        .app
+        .ad_ai_credit_per_segment
+        .unwrap_or(0)
+        .max(0);
+    let cost_estimate = unit * ai_count as i64;
+
+    let blockers: Vec<String> = blockers.iter().map(|b| soma_core::render::one_line(b)).collect();
+    let warnings: Vec<String> = warnings.iter().map(|w| soma_core::render::one_line(w)).collect();
+    Ok(RenderPrecheck {
+        can_start: blockers.is_empty(),
+        blockers,
+        warnings,
+        cost_estimate,
+        ai_segment_count: ai_count,
+        total_duration_secs: plan.total_duration_secs(),
+        active_run_id,
+    })
+}
+
+/// 开始合成：编译计划 → 落批次记录 → 项目转 rendering → 起后台线程
+pub fn start_render(project_id: &str) -> Result<AdRender, String> {
+    let project = ad_store::with_ad_store(|s| s.get_project(project_id))?
+        .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
+    if project.status == STATUS_ACCEPTED {
+        return Err("工作单已验收，如需重做请先打回分镜台".to_string());
+    }
+    if let Some(active) = ad_store::with_ad_store(|s| s.active_render(project_id))? {
+        return Ok(active);
+    }
+
+    let template = ad_store::effective_template(&project)?;
+    let materials = ad_store::with_ad_store(|s| s.list_materials(project_id))?;
+    let segments = ad_store::with_ad_store(|s| s.list_segments(project_id))?;
+    let run_id = utils::get_uuid();
+
+    let (plan, blockers, _warnings, ai_count) =
+        build_plan(&project, &template, &materials, &segments, &run_id)?;
+    if !blockers.is_empty() {
+        return Err(blockers
+            .iter()
+            .map(|b| soma_core::render::one_line(b))
+            .collect::<Vec<_>>()
+            .join("；"));
+    }
+
+    let unit = crate::config::Config::get()
+        .app
+        .app
+        .ad_ai_credit_per_segment
+        .unwrap_or(0)
+        .max(0);
+    let storyboard_json = serde_json::to_string(&plan).map_err(|e| e.to_string())?;
+    let mut render = AdRender::queued(project_id, &run_id, storyboard_json);
+    render.cost_estimate = unit * ai_count as i64;
+    ad_store::with_ad_store(|s| s.insert_render(&render))?;
+
+    let mut p = project;
+    p.status = STATUS_RENDERING.to_string();
+    ad_store::with_ad_store(|s| s.update_project(&p))?;
+
+    let run_id_clone = run_id.clone();
+    std::thread::Builder::new()
+        .name(format!("adrender-{}", run_id))
+        .spawn(move || {
+            if let Err(e) = run_render(&run_id_clone) {
+                log::error!("广告合成线程异常退出 {}: {}", run_id_clone, e);
+            }
+        })
+        .map_err(|e| format!("启动合成线程失败: {}", e))?;
+
+    Ok(render)
+}
+
+fn update_render(run_id: &str, stage: &str, progress: u32) {
+    if let Err(e) = ad_store::with_ad_store(|s| {
+        if let Some(mut r) = s.get_render(run_id)? {
+            r.stage = stage.to_string();
+            r.progress = progress.min(100);
+            r.status = RENDER_STATUS_RENDERING.to_string();
+            s.update_render(&r)?;
+        }
+        Ok(())
+    }) {
+        log::warn!("渲染批次 {} 进度写回失败: {}", run_id, e);
+    }
+}
+
+fn fail_render(run_id: &str, reason: &str) {
+    let reason = soma_core::render::one_line(reason);
+    let project_id = ad_store::with_ad_store(|s| {
+        Ok(s.get_render(run_id)?.map(|r| r.project_id))
+    })
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+
+    if let Err(e) = ad_store::with_ad_store(|s| {
+        if let Some(mut r) = s.get_render(run_id)? {
+            r.status = RENDER_STATUS_FAILED.to_string();
+            r.stage = RENDER_STAGE_DONE.to_string();
+            r.error = Some(reason.clone());
+            s.update_render(&r)?;
+        }
+        if !project_id.is_empty() {
+            if let Some(mut p) = s.get_project(&project_id)? {
+                p.status = STATUS_FAILED.to_string();
+                s.update_project(&p)?;
+            }
+        }
+        Ok(())
+    }) {
+        log::error!("渲染失败状态写回失败 {}: {}", run_id, e);
+    }
+
+    if !project_id.is_empty() {
+        fire_adwork_event(
+            "广告合成失败".to_string(),
+            format!("工作单 {} 合成失败：{}", project_id, reason),
+            Some(format!("/adwork/storyboard?project_id={}", project_id)),
+        );
+    }
+}
+
+/// 后台渲染主流程
+fn run_render(run_id: &str) -> Result<(), SomaError> {
+    let render = ad_store::with_ad_store(|s| s.get_render(run_id))
+        .map_err(SomaError::VideoGen)?
+        .ok_or_else(|| SomaError::VideoGen(format!("渲染批次 {} 不存在", run_id)))?;
+    let plan: RenderPlan = serde_json::from_str(
+        render
+            .storyboard_json
+            .as_deref()
+            .ok_or_else(|| SomaError::VideoGen("渲染计划为空".into()))?,
+    )
+    .map_err(|e| SomaError::VideoGen(format!("渲染计划解析失败: {}", e)))?;
+
+    let conf = crate::config::Config::get();
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(2)
+        .clamp(2, 8);
+    let ff = soma_video::Ffmpeg::new(
+        &conf.app.get_ffmpeg_binary(),
+        threads,
+        conf.app.get_video_codec(),
+    );
+
+    let stage_a_dir = PathBuf::from(&plan.work_dir).join("stage_a");
+    let audio_dir = PathBuf::from(&plan.work_dir).join("audio");
+    let subs_dir = PathBuf::from(&plan.work_dir).join("subs");
+    for d in [&stage_a_dir, &audio_dir, &subs_dir] {
+        std::fs::create_dir_all(d)
+            .map_err(|e| SomaError::VideoGen(format!("创建目录失败 {:?}: {}", d, e)))?;
+    }
+
+    update_render(run_id, RENDER_STAGE_PREPARE, 2);
+
+    // TTS 旁白（源=tts 的段）
+    let mut plan = plan;
+    for idx in 0..plan.segments.len() {
+        if plan.segments[idx].audio.source != AUDIO_SOURCE_TTS {
+            continue;
+        }
+        let text = plan.segments[idx]
+            .audio
+            .tts_text
+            .clone()
+            .unwrap_or_default();
+        if text.trim().is_empty() {
+            plan.segments[idx].audio.source = AUDIO_SOURCE_NONE.to_string();
+            continue;
+        }
+        let out = audio_dir
+            .join(format!("{}.tts.mp3", plan.segments[idx].segment_key))
+            .to_string_lossy()
+            .to_string();
+        match synthesize_tts(&text, &out) {
+            Ok(_) => plan.segments[idx].audio.tts_path = Some(out),
+            Err(e) => {
+                fail_render(
+                    run_id,
+                    &format!("段「{}」旁白合成失败：{}", plan.segments[idx].title, e),
+                );
+                return Ok(());
+            }
+        }
+    }
+
+    // Stage A：逐段规整 → 拼接
+    update_render(run_id, RENDER_STAGE_VIDEO, 8);
+    let offsets = plan.segment_offsets();
+    let mut clips: Vec<String> = Vec::new();
+    for (i, seg) in plan.segments.iter().enumerate() {
+        let out = stage_a_dir
+            .join(format!("{}.mp4", seg.segment_key))
+            .to_string_lossy()
+            .to_string();
+        if let Err(e) = soma_video::adrender::normalize_segment(
+            &ff,
+            seg,
+            plan.width,
+            plan.height,
+            plan.fps,
+            &out,
+        ) {
+            fail_render(
+                run_id,
+                &format!("段「{}」画面规整失败：{}", seg.title, e),
+            );
+            return Ok(());
+        }
+        clips.push(out);
+        let p = 8 + (i as u32 + 1) * 30 / plan.segments.len().max(1) as u32;
+        update_render(run_id, RENDER_STAGE_VIDEO, p);
+    }
+
+    let track = stage_a_dir
+        .join("track.mp4")
+        .to_string_lossy()
+        .to_string();
+    if let Err(e) = soma_video::adrender::concat_track(&ff, &clips, &track) {
+        fail_render(run_id, &format!("视频轨拼接失败：{}", e));
+        return Ok(());
+    }
+
+    // 字幕 PNG：失败降级为无字幕 + QC 警告，不阻塞成片
+    let mut subtitle_warnings: Vec<String> = Vec::new();
+    match render_subtitle_pngs(&mut plan, &subs_dir) {
+        Ok(count) if count > 0 => log::info!("字幕 PNG 渲染完成：{} 条", count),
+        Ok(_) => subtitle_warnings.push("本片无字幕（无文案）".to_string()),
+        Err(e) => {
+            log::warn!("字幕 PNG 渲染失败，降级为无字幕：{}", e);
+            subtitle_warnings.push(format!("字幕渲染失败，成片无字幕：{}", e));
+        }
+    }
+
+    let all_cues: Vec<soma_core::render::SubtitleCue> = plan
+        .segments
+        .iter()
+        .flat_map(|s| s.subtitles.clone())
+        .collect();
+    let subtitled = stage_a_dir
+        .join("track_subs.mp4")
+        .to_string_lossy()
+        .to_string();
+    if let Err(e) = soma_video::adrender::overlay_subtitles(
+        &ff,
+        &track,
+        &all_cues,
+        plan.width,
+        plan.height,
+        &subtitled,
+    ) {
+        log::warn!("字幕叠加失败，使用无字幕轨：{}", e);
+        subtitle_warnings.push(format!("字幕叠加失败：{}", e));
+        std::fs::copy(&track, &subtitled)
+            .map_err(|e| SomaError::VideoGen(format!("复制视频轨失败: {}", e)))?;
+    }
+    update_render(run_id, RENDER_STAGE_VIDEO, 42);
+
+    // Stage B：逐段音频 → 汇总混音
+    update_render(run_id, RENDER_STAGE_AUDIO, 48);
+    let mut seg_audios: Vec<String> = Vec::new();
+    for (idx, seg) in plan.segments.iter().enumerate() {
+        let out = audio_dir
+            .join(format!("{}.wav", seg.segment_key))
+            .to_string_lossy()
+            .to_string();
+        if let Err(e) = soma_video::adrender::extract_segment_audio(
+            &ff,
+            seg,
+            offsets[idx],
+            &out,
+        ) {
+            fail_render(run_id, &format!("段「{}」音频处理失败：{}", seg.title, e));
+            return Ok(());
+        }
+        seg_audios.push(out);
+        let p = 48 + (idx as u32 + 1) * 15 / plan.segments.len().max(1) as u32;
+        update_render(run_id, RENDER_STAGE_AUDIO, p);
+    }
+
+    let mixed = audio_dir
+        .join("mix.wav")
+        .to_string_lossy()
+        .to_string();
+    if let Err(e) = soma_video::adrender::mix_audio(
+        &ff,
+        &seg_audios,
+        plan.bgm_path.as_deref(),
+        plan.bgm_volume,
+        plan.total_duration_secs(),
+        &mixed,
+    ) {
+        fail_render(run_id, &format!("混音失败：{}", e));
+        return Ok(());
+    }
+
+    // Stage C：封装
+    update_render(run_id, RENDER_STAGE_MUX, 70);
+    if let Err(e) = soma_video::adrender::mux(&ff, &subtitled, &mixed, &plan.output_path) {
+        fail_render(run_id, &format!("成片封装失败：{}", e));
+        return Ok(());
+    }
+
+    // QC
+    update_render(run_id, RENDER_STAGE_QC, 85);
+    let mut qc = QcReport::new(run_id);
+    run_qc(&ff, &plan, &stage_a_dir, &audio_dir, &mut qc);
+    for w in subtitle_warnings {
+        qc.warn(w);
+    }
+    if plan.bgm_path.is_none() {
+        qc.warn("本片无配乐（未配置 ad_bgm_path）".to_string());
+    }
+    qc.finalize();
+
+    let qc_json = serde_json::to_string_pretty(&qc).unwrap_or_default();
+    let qc_path = PathBuf::from(&plan.work_dir).join("qc.json");
+    let _ = std::fs::write(&qc_path, &qc_json);
+
+    if qc.passed {
+        if let Err(e) = ad_store::with_ad_store(|s| {
+            if let Some(mut r) = s.get_render(run_id)? {
+                r.status = RENDER_STATUS_SUCCESS.to_string();
+                r.stage = RENDER_STAGE_DONE.to_string();
+                r.progress = 100;
+                r.output_path = Some(plan.output_path.clone());
+                r.qc_json = Some(qc_json.clone());
+                s.update_render(&r)?;
+            }
+            if let Some(mut p) = s.get_project(&plan.project_id)? {
+                p.status = STATUS_DONE.to_string();
+                s.update_project(&p)?;
+            }
+            Ok(())
+        }) {
+            log::error!("成片成功状态写回失败 {}: {}", run_id, e);
+        }
+        fire_adwork_event(
+            "广告成片已完成".to_string(),
+            format!("工作单 {} 成片已生成，请预览并双签验收", plan.project_id),
+            Some(format!("/adwork/storyboard?project_id={}", plan.project_id)),
+        );
+    } else {
+        let summary = qc.failure_summary();
+        fail_render(run_id, &format!("QC 未通过：{}", summary));
+        if let Err(e) = ad_store::with_ad_store(|s| {
+            if let Some(mut r) = s.get_render(run_id)? {
+                r.qc_json = Some(qc_json.clone());
+                s.update_render(&r)?;
+            }
+            Ok(())
+        }) {
+            log::warn!("QC 报告写回失败 {}: {}", run_id, e);
+        }
+    }
+    Ok(())
+}
+
+/// 旁白 TTS：edge-tts，音色取配置（默认晓晓）
+fn synthesize_tts(text: &str, output: &str) -> Result<(), SomaError> {
+    let conf = crate::config::Config::get();
+    let tts = soma_tts::edge_tts::EdgeTts::new(conf.app.get_edge_tts_timeout());
+    let voice = tts_voice();
+    let path = PathBuf::from(output);
+    let result = bridge(soma_tts::provider::SomaTtsProvider::synthesize(
+        &tts,
+        text,
+        &voice,
+        1.0,
+        &path,
+    ))??;
+    // 部分引擎返回临时文件路径，统一搬到目标路径
+    if result.audio_file != output && Path::new(&result.audio_file).exists() {
+        std::fs::rename(&result.audio_file, output).map_err(SomaError::Io)?;
+    }
+    if !Path::new(output).exists() {
+        return Err(SomaError::VideoGen("TTS 未生成音频文件".into()));
+    }
+    Ok(())
+}
+
+/// 逐条字幕渲染 PNG（Pillow 脚本）。返回成功条数；无字幕返回 0。
+fn render_subtitle_pngs(plan: &mut RenderPlan, subs_dir: &Path) -> Result<usize, String> {
+    struct Item {
+        seg_idx: usize,
+        cue_idx: usize,
+        text: String,
+        out: String,
+    }
+    let mut items: Vec<Item> = Vec::new();
+    let max_chars = if plan.width > plan.height {
+        SUBTITLE_MAX_CHARS + 8
+    } else {
+        SUBTITLE_MAX_CHARS
+    };
+    let font_size = if plan.width > plan.height { 44 } else { 54 };
+
+    for (si, seg) in plan.segments.iter().enumerate() {
+        for (ci, cue) in seg.subtitles.iter().enumerate() {
+            let out = subs_dir
+                .join(format!("{}_{}.png", seg.segment_key, ci))
+                .to_string_lossy()
+                .to_string();
+            items.push(Item {
+                seg_idx: si,
+                cue_idx: ci,
+                text: cue.text.clone(),
+                out,
+            });
+        }
+    }
+    if items.is_empty() {
+        return Ok(0);
+    }
+
+    let spec = serde_json::json!({
+        "font": crate::config::Config::get().app.app.ad_subtitle_font.clone().unwrap_or_default(),
+        "items": items.iter().map(|it| serde_json::json!({
+            "text": it.text,
+            "out": it.out,
+            "canvas_width": plan.width,
+            "max_chars": max_chars,
+            "font_size": font_size,
+        })).collect::<Vec<_>>(),
+    });
+    let spec_path = subs_dir.join("spec.json");
+    std::fs::write(
+        &spec_path,
+        serde_json::to_string_pretty(&spec).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| format!("字幕规格写入失败: {}", e))?;
+
+    let script = utils::resource_dir("adwork_subtitle.py");
+    let python = std::env::var("SOMA_PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let output = std::process::Command::new(&python)
+        .arg(&script)
+        .arg(&spec_path)
+        .output()
+        .map_err(|e| format!("字幕渲染脚本执行失败（{}）: {}", python, e))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "字幕渲染脚本失败：{}",
+            stderr.lines().rev().take(3).collect::<Vec<_>>().join(" | ")
+        ));
+    }
+
+    let mut count = 0usize;
+    for it in &items {
+        if Path::new(&it.out).exists() {
+            plan.segments[it.seg_idx].subtitles[it.cue_idx].png_path = Some(it.out.clone());
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+/// QC 断言：分段时长/画幅/总时长/分段音量/峰值/字幕时间窗
+fn run_qc(
+    ff: &soma_video::Ffmpeg,
+    plan: &RenderPlan,
+    stage_a_dir: &Path,
+    audio_dir: &Path,
+    qc: &mut QcReport,
+) {
+    let tol = DURATION_TOLERANCE_SECS;
+
+    // 分段时长
+    for seg in &plan.segments {
+        let clip = stage_a_dir.join(format!("{}.mp4", seg.segment_key));
+        match soma_core::workorder::probe_media(&clip.to_string_lossy()) {
+            Ok(p) => {
+                let actual = p.duration_secs.unwrap_or(0.0);
+                let passed =
+                    (actual - seg.target_duration_secs).abs() <= tol + 0.05;
+                qc.push(
+                    Some(&seg.segment_key),
+                    "分段时长",
+                    format!("{:.1}s±{:.1}s", seg.target_duration_secs, tol),
+                    format!("{:.2}s", actual),
+                    passed,
+                    if passed {
+                        String::new()
+                    } else {
+                        format!(
+                            "第「{}」段实际 {:.1}s，超出目标 {:.1}s±{:.1}s",
+                            seg.title, actual, seg.target_duration_secs, tol
+                        )
+                    },
+                );
+            }
+            Err(e) => qc.push(
+                Some(&seg.segment_key),
+                "分段时长",
+                "可读取",
+                "读取失败",
+                false,
+                format!("段「{}」产物无法读取：{}", seg.title, e),
+            ),
+        }
+    }
+
+    // 画幅 + 总时长
+    match soma_core::workorder::probe_media(&plan.output_path) {
+        Ok(p) => {
+            let portrait = plan.height > plan.width;
+            let actual_portrait = p.height > p.width;
+            let canvas_ok = portrait == actual_portrait
+                && p.width == plan.width
+                && p.height == plan.height;
+            qc.push(
+                None,
+                "画幅/分辨率",
+                format!("{}x{}（{}）", plan.width, plan.height, plan.aspect_ratio),
+                format!("{}x{}", p.width, p.height),
+                canvas_ok,
+                if canvas_ok {
+                    String::new()
+                } else {
+                    format!(
+                        "成片画幅 {}x{} 与项目要求 {}x{}（{}）不一致",
+                        p.width, p.height, plan.width, plan.height, plan.aspect_ratio
+                    )
+                },
+            );
+
+            let expected = plan.total_duration_secs();
+            let actual = p.duration_secs.unwrap_or(0.0);
+            let budget = expected * TOTAL_TOLERANCE_RATIO + TOTAL_TOLERANCE_SECS;
+            let passed = actual <= budget && actual >= expected * 0.9;
+            qc.push(
+                None,
+                "总时长",
+                format!("≤ {:.1}s（Σ目标 {:.1}s）", budget, expected),
+                format!("{:.1}s", actual),
+                passed,
+                if passed {
+                    String::new()
+                } else {
+                    format!("成片 {:.1}s，超出预算 {:.1}s", actual, budget)
+                },
+            );
+        }
+        Err(e) => qc.push(
+            None,
+            "成片可读取",
+            "可读取",
+            "读取失败",
+            false,
+            format!("成片无法读取：{}", e),
+        ),
+    }
+
+    // 分段音量（仅对有声段）
+    for seg in &plan.segments {
+        if seg.audio.source == AUDIO_SOURCE_NONE {
+            continue;
+        }
+        let wav = audio_dir.join(format!("{}.wav", seg.segment_key));
+        let path = wav.to_string_lossy().to_string();
+        let mean = soma_video::adrender::speech_mean_volume_db(ff, &path);
+        let (low, high) = if seg.audio.source == AUDIO_SOURCE_TTS {
+            (-22.0, -10.0)
+        } else {
+            (-26.0, -9.0)
+        };
+        match mean {
+            Some(db) => {
+                let passed = db >= low && db <= high;
+                qc.push(
+                    Some(&seg.segment_key),
+                    "分段音量",
+                    format!("{:.0}~{} dBFS", low, high),
+                    format!("{:.1} dBFS", db),
+                    passed,
+                    if passed {
+                        String::new()
+                    } else if db < low {
+                        format!("第「{}」段音量为 {:.1} dBFS，偏低", seg.title, db)
+                    } else {
+                        format!("第「{}」段音量为 {:.1} dBFS，偏高", seg.title, db)
+                    },
+                );
+            }
+            None => qc.push(
+                Some(&seg.segment_key),
+                "分段音量",
+                "可检测",
+                "检测失败",
+                false,
+                format!("第「{}」段音量检测失败（音频缺失或损坏）", seg.title),
+            ),
+        }
+    }
+
+    // 峰值不削波
+    if let Some(peak) = soma_video::adrender::max_volume_db(ff, &plan.output_path) {
+        let passed = peak <= -1.0;
+        qc.push(
+            None,
+            "峰值电平",
+            "≤ -1 dBFS",
+            format!("{:.1} dBFS", peak),
+            passed,
+            if passed {
+                String::new()
+            } else {
+                format!("成片峰值 {:.1} dBFS，存在削波风险", peak)
+            },
+        );
+    }
+
+    // 字幕时间窗：不重叠、不越界
+    let mut windows: Vec<(f64, f64, String)> = plan
+        .segments
+        .iter()
+        .flat_map(|s| {
+            s.subtitles
+                .iter()
+                .map(move |c| (c.start_secs, c.end_secs, s.title.clone()))
+        })
+        .collect();
+    windows.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut overlap: Option<(String, f64)> = None;
+    for pair in windows.windows(2) {
+        if pair[0].1 > pair[1].0 + 0.01 {
+            overlap = Some((pair[0].2.clone(), pair[0].1 - pair[1].0));
+            break;
+        }
+    }
+    let total = plan.total_duration_secs();
+    let out_of_range = windows
+        .iter()
+        .any(|(_, end, _)| *end > total + 0.5);
+    match overlap {
+        Some((title, delta)) => qc.push(
+            None,
+            "字幕时间窗",
+            "不重叠",
+            "重叠",
+            false,
+            format!("段「{}」字幕重叠 {:.2}s", title, delta),
+        ),
+        None => qc.push(
+            None,
+            "字幕时间窗",
+            "不重叠且不越界",
+            if out_of_range { "越界" } else { "正常" },
+            !out_of_range,
+            if out_of_range {
+                "存在超出成片时长的字幕时间窗".to_string()
+            } else {
+                String::new()
+            },
+        ),
+    }
+}
+
+/// 提交验收：accept → accepted 终态；reject → 回分镜台并留痕
+pub fn submit_review(
+    project_id: &str,
+    run_id: &str,
+    decision: &str,
+    reviewer: &str,
+    remark: &str,
+) -> Result<AdReview, String> {
+    let reviewer = reviewer.trim();
+    if reviewer.is_empty() {
+        return Err("请填写验收人".to_string());
+    }
+    let render = ad_store::with_ad_store(|s| s.get_render(run_id))?
+        .ok_or_else(|| format!("渲染批次 {} 不存在", run_id))?;
+    if render.project_id != project_id {
+        return Err("渲染批次与工作单不匹配".to_string());
+    }
+    if render.status != RENDER_STATUS_SUCCESS && decision == REVIEW_DECISION_ACCEPT {
+        return Err("成片尚未成功生成，不能验收".to_string());
+    }
+    if decision == REVIEW_DECISION_REJECT && remark.trim().is_empty() {
+        return Err("请填写打回原因".to_string());
+    }
+
+    let mut project = ad_store::with_ad_store(|s| s.get_project(project_id))?
+        .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
+
+    let round = project.accept_rounds + 1;
+    let review = AdReview {
+        id: utils::get_uuid(),
+        project_id: project_id.to_string(),
+        run_id: run_id.to_string(),
+        decision: decision.to_string(),
+        reviewer: reviewer.to_string(),
+        remark: remark.trim().to_string(),
+        review_round: round,
+        created_at: now(),
+    };
+    ad_store::with_ad_store(|s| s.insert_review(&review))?;
+
+    if decision == REVIEW_DECISION_ACCEPT {
+        project.status = STATUS_ACCEPTED.to_string();
+        project.accepted_by = Some(reviewer.to_string());
+        project.accepted_at = Some(now());
+        project.accept_rounds = round;
+        ad_store::with_ad_store(|s| s.update_project(&project))?;
+        fire_adwork_event(
+            "广告成片已验收".to_string(),
+            format!("工作单 {} 已由 {} 验收通过（第 {} 轮）", project.name, reviewer, round),
+            Some(format!("/adwork?project_id={}", project_id)),
+        );
+    } else {
+        project.status = STATUS_STORYBOARDING.to_string();
+        project.accept_rounds = round;
+        project.feedbacks.push(soma_core::workorder::ProjectFeedback {
+            scope: "video".to_string(),
+            remark: review.remark.clone(),
+            run_id: Some(run_id.to_string()),
+            created_at: now(),
+            resolved: false,
+        });
+        ad_store::with_ad_store(|s| s.update_project(&project))?;
+        let warn = if round >= 3 {
+            "（该项目已连续打回 3 轮，建议评估模板提示词/时长预算）".to_string()
+        } else {
+            String::new()
+        };
+        fire_adwork_event(
+            "广告成片被打回".to_string(),
+            format!(
+                "工作单 {} 第 {} 轮打回：{}{}",
+                project.name, round, review.remark, warn
+            ),
+            Some(format!("/adwork/storyboard?project_id={}", project_id)),
+        );
+    }
+
+    Ok(review)
+}
+
+/// 渲染批次详情
+pub fn get_render(run_id: &str) -> Result<Option<AdRender>, String> {
+    ad_store::with_ad_store(|s| s.get_render(run_id))
+}
+
+/// 工作单渲染批次列表
+pub fn list_renders(project_id: &str) -> Result<Vec<AdRender>, String> {
+    ad_store::with_ad_store(|s| s.list_renders(project_id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_copy_hard_limit_math() {
+        assert!((34.0 * COPY_HARD_LIMIT - 39.1).abs() < 0.01);
+    }
+}

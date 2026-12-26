@@ -295,6 +295,60 @@ pub async fn generate_narration(
     Ok(narration.trim().to_string())
 }
 
+/// 广告工厂（adwork）文案草稿生成：模板骨架 + 事实字段 → 一次 LLM 调用出全部段落（设计文档 §5.5）
+///
+/// 输入：
+/// - `facts_json`：事实字段 JSON 对象字符串（产品名/痛点场景/优惠…）
+/// - `segments_json`：待填分段数组 JSON `[{"key","label","char_budget"}]`
+/// - `forbidden_note`：附加禁令说明（可空）
+///
+/// 要求 LLM 只输出严格 JSON `{"segments":[{"key","copy"}]}`；
+/// 解析与降级重试由调用方（soma-server adwork copy_generate）完成。
+pub async fn generate_ad_copies(
+    provider: &str,
+    facts_json: &str,
+    segments_json: &str,
+    forbidden_note: &str,
+    conf: &AppConfig,
+) -> Result<String, SomaError> {
+    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
+    let llm = create_llm(provider, llm_provider, conf, &api_key);
+
+    let sys_msg = format!(
+        "你是短视频广告口播文案撰稿人。根据给定的事实字段，为每个分段撰写一句口播文案。\n\n\
+         硬性要求：\n\
+         1. 只输出一个 JSON 对象，格式：{{\"segments\":[{{\"key\":\"分段key\",\"copy\":\"文案\"}}]}}，不要代码围栏、不要任何解释\n\
+         2. 每段 copy 的字数（含标点）不得超过该段给出的 char_budget，宁可短不可超\n\
+         3. 口语化、有钩子，符合分段 label 的定位，像真人主播说的话\n\
+         4. 只能使用给定事实字段中的信息，严禁编造价格、功效、医疗断言、资质、销量{}\n\
+         5. 全部使用中文",
+        forbidden_note
+    );
+    let user_msg = format!(
+        "事实字段：{}\n分段与字数预算：{}",
+        facts_json, segments_json
+    );
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg}
+        ],
+        "temperature": 0.7,
+        "max_tokens": 2048,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = llm
+        .chat(&body_value)
+        .await
+        .map_err(|e| SomaError::Llm(format!("LLM ad copy failed: {:?}", e)))?;
+
+    let content = extract_content_from_response(&result)?;
+    Ok(clean_llm_output(&content))
+}
+
 /// 需求理解：将用户简短描述提炼为结构化的视频创作参数
 ///
 /// 对应设计文档①需求理解。LLM 解析用户意图，提取结构化创作参数。

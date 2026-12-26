@@ -30,6 +30,13 @@ const router = createRouter({
       meta: { titleKey: 'nav.adWork', subtitleKey: 'adWork.subtitle' },
     },
     {
+      // 分镜台（M2）：query 传 project_id；静态路径需在 /adwork/:id 之前注册
+      path: '/adwork/storyboard',
+      name: 'adwork-storyboard',
+      component: () => import('@/views/AdStoryboardView.vue'),
+      meta: { titleKey: 'nav.adWork', subtitleKey: 'adStoryboard.subtitle' },
+    },
+    {
       path: '/adwork/:id',
       name: 'adwork-collect',
       component: () => import('@/views/AdCollectView.vue'),

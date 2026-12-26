@@ -32,9 +32,28 @@
       <el-table-column label="更新时间" width="180">
         <template #default="{ row }">{{ formatTime(row.project.updated_at) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column label="操作" width="360" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="goCollect(row.project.id)">采集页</el-button>
+          <!-- 分镜台：素材齐备/分镜确认中时开放（M2） -->
+          <el-button
+            v-if="row.project.status === 'ready' || row.project.status === 'storyboarding'"
+            type="success"
+            size="small"
+            plain
+            @click="goStoryboard(row.project.id)"
+          >
+            分镜台
+          </el-button>
+          <el-popconfirm
+            :title="$t('adWork.copyConfirm')"
+            :width="280"
+            @confirm="copyProject(row.project)"
+          >
+            <template #reference>
+              <el-button type="warning" size="small" plain>{{ $t('adWork.copyAction') }}</el-button>
+            </template>
+          </el-popconfirm>
           <el-popconfirm title="删除工作单？上传的素材记录会一并删除，原始文件保留。" @confirm="removeProject(row.project.id)">
             <template #reference>
               <el-button type="danger" size="small" plain>删除</el-button>
@@ -59,6 +78,15 @@
             {{ selectedTemplate.segments.map((s) => s.title).join(' → ') }}
           </div>
         </el-form-item>
+        <el-form-item v-if="selectedTemplate && sampleOf(selectedTemplate.id)" label="样片">
+          <div class="tpl-sample">
+            <el-icon><VideoPlay /></el-icon>
+            <span class="tpl-sample-name">{{ selectedTemplate.name }} 成片样例</span>
+            <el-button size="small" type="primary" plain @click="samplePreviewVisible = true">
+              {{ $t('adWork.sampleWatch') }}
+            </el-button>
+          </div>
+        </el-form-item>
         <el-form-item label="工作单名">
           <el-input v-model="createName" placeholder="例如：12月蚕丝面膜主推" />
         </el-form-item>
@@ -68,23 +96,43 @@
         <el-button type="primary" :loading="creating" @click="submitCreate">创建</el-button>
       </template>
     </el-dialog>
+
+    <el-dialog
+      v-model="samplePreviewVisible"
+      :title="`${selectedTemplate?.name ?? ''} 样片`"
+      width="420px"
+      append-to-body
+      destroy-on-close
+    >
+      <video
+        v-if="samplePreviewVisible && selectedTemplate"
+        class="sample-video"
+        :src="sampleOf(selectedTemplate.id)"
+        controls
+        autoplay
+        loop
+      ></video>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { Plus, VideoPlay } from '@element-plus/icons-vue'
 import {
   createProject,
   deleteProject,
   listProjects,
   listTemplates,
+  type AdProject,
   type ProjectListItem,
   type ScriptTemplate,
 } from '@/api/adwork'
 
+const { t } = useI18n()
 const router = useRouter()
 const loading = ref(false)
 const projects = ref<ProjectListItem[]>([])
@@ -93,6 +141,16 @@ const createVisible = ref(false)
 const createTemplateId = ref('')
 const createName = ref('')
 const creating = ref(false)
+const samplePreviewVisible = ref(false)
+
+/** 模板 → 样片静态资源路径（public/adwork/samples/），未收录的模板无样片 */
+const SAMPLE_VIDEOS: Record<string, string> = {
+  t1_product_ad: '/adwork/samples/t1_product_ad.mp4',
+}
+
+function sampleOf(templateId: string) {
+  return SAMPLE_VIDEOS[templateId] ?? ''
+}
 
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === createTemplateId.value))
 
@@ -155,6 +213,22 @@ function goCollect(id: string) {
   router.push(`/adwork/${id}`)
 }
 
+/** M2：进入分镜台（query 传 project_id） */
+function goStoryboard(id: string) {
+  router.push({ path: '/adwork/storyboard', query: { project_id: id } })
+}
+
+/** M1.5：复制历史单——照片类素材带入，产品素材/文案不带，事实预填待改（后端处理） */
+async function copyProject(p: AdProject) {
+  try {
+    await createProject(p.template_id, `${p.name}-复制`, p.id)
+    ElMessage.success(t('adWork.copiedTip'))
+    await loadProjects()
+  } catch (e) {
+    ElMessage.error(`${t('adWork.copyFailed')}：${(e as Error).message}`)
+  }
+}
+
 async function removeProject(id: string) {
   try {
     await deleteProject(id)
@@ -168,6 +242,7 @@ async function removeProject(id: string) {
 function statusTagType(status: string) {
   if (status === 'ready') return 'success'
   if (status === 'done') return 'success'
+  if (status === 'accepted') return 'success'
   if (status === 'failed') return 'danger'
   if (status === 'rendering' || status === 'storyboarding') return 'warning'
   return 'info'
@@ -207,5 +282,30 @@ function formatTime(iso: string) {
   color: var(--el-text-color-secondary);
   margin-top: 6px;
   line-height: 1.5;
+}
+.tpl-sample {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-fill-color-lighter);
+}
+.tpl-sample-name {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sample-video {
+  display: block;
+  width: 100%;
+  max-height: 70vh;
+  border-radius: 6px;
+  background: #000;
 }
 </style>

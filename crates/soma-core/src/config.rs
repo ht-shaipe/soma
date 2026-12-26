@@ -44,6 +44,17 @@ pub struct AppConfig {
     /// 数字人口播视频生成配置
     #[serde(default)]
     pub digital_human: DigitalHumanSection,
+    /// 通知渠道配置（广告生产事件等，缺失时使用默认值）
+    #[serde(default)]
+    pub notify: NotifySection,
+}
+
+/// 通知渠道配置段（v3 §1.7）
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct NotifySection {
+    /// 广告生产（adwork）事件通知渠道列表；为空则只记日志不发送
+    #[serde(default)]
+    pub adwork_channels: Vec<crate::notify::NotifyChannel>,
 }
 
 /// 应用基本配置段，涵盖视频源、LLM 提供者、字幕、存储等核心参数
@@ -313,6 +324,18 @@ pub struct AppSection {
     pub vidu_video_model: Option<String>,
     /// AI 视频生成超时时间（秒），默认 300
     pub video_gen_timeout: Option<u64>,
+
+    // ── 广告成片渲染（M3） ──
+    /// 广告 AI 段单段预估消耗（Vidu 积分），用于「开始合成」前的成本提示；缺省 0 = 未知
+    pub ad_ai_credit_per_segment: Option<i64>,
+    /// 广告成片背景音乐文件路径（缺省无配乐）
+    pub ad_bgm_path: Option<String>,
+    /// 广告成片配乐音量（0~1），默认 0.3
+    pub ad_bgm_volume: Option<f32>,
+    /// 广告字幕渲染字体文件路径（缺省自动探测系统字体）
+    pub ad_subtitle_font: Option<String>,
+    /// 广告旁白 TTS 音色（缺省 zh-CN-XiaoxiaoNeural）
+    pub ad_tts_voice: Option<String>,
 }
 
 /// Whisper 语音识别模型配置

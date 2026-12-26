@@ -15,6 +15,20 @@ pub const SEG_TYPE_LIVE: &str = "live";
 /// 段类型：实拍段配旁白
 pub const SEG_TYPE_NARRATION_OVER_LIVE: &str = "narration_over_live";
 
+/// 分镜段状态：待生成/待绑定
+pub const SEG_STATUS_PENDING: &str = "pending";
+/// 分镜段状态：AI 生成中
+pub const SEG_STATUS_GENERATING: &str = "generating";
+/// 分镜段状态：就绪（AI 视频已归档 / 实拍素材已绑定）
+pub const SEG_STATUS_READY: &str = "ready";
+/// 分镜段状态：失败（重试耗尽或前置条件不满足）
+pub const SEG_STATUS_FAILED: &str = "failed";
+
+/// 分镜段来源：实拍素材绑定
+pub const SEG_SOURCE_UPLOADED: &str = "uploaded";
+/// 分镜段来源：AI 生成
+pub const SEG_SOURCE_AI: &str = "ai_generated";
+
 /// 槽位素材类别：照片
 pub const SLOT_KIND_PHOTO: &str = "photo";
 /// 槽位素材类别：视频
@@ -34,6 +48,8 @@ pub const STATUS_RENDERING: &str = "rendering";
 pub const STATUS_DONE: &str = "done";
 /// 工作单状态：失败
 pub const STATUS_FAILED: &str = "failed";
+/// 工作单状态：验收通过（v3 双签验收终态，业务员「确认通过」后进入）
+pub const STATUS_ACCEPTED: &str = "accepted";
 
 /// 校验结论：通过
 pub const VALIDATION_PASS: &str = "pass";
@@ -150,6 +166,22 @@ pub struct ScriptTemplate {
     pub segments: Vec<TemplateSegment>,
 }
 
+/// 工作单反馈记录（v3）：业务员事实异议 / 成片修改意见，全部轮次留痕
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ProjectFeedback {
+    /// fact（文案事实异议）| video（成片修改意见）
+    pub scope: String,
+    /// 备注原文
+    pub remark: String,
+    /// 关联渲染批次（scope=video 时，M3 起填 run_id）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    pub created_at: String,
+    /// 是否已处理
+    #[serde(default)]
+    pub resolved: bool,
+}
+
 /// 广告生产项目（采集工作单实例）
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AdProject {
@@ -159,11 +191,96 @@ pub struct AdProject {
     /// 事实字段填写值：fact_key → 值
     #[serde(default)]
     pub fact_values: BTreeMap<String, String>,
-    /// 口播文案（M1 由运营留空，M2 起系统生成草稿后可编辑）
+    /// 口播文案（M2 起系统生成草稿，运营/业务员可改）
     #[serde(default)]
     pub copy_values: BTreeMap<String, String>,
-    /// draft/collecting/ready/storyboarding/rendering/done/failed
+    /// 文案字段来源标记：copy_key → ai_draft（系统生成，重生成可覆盖）| manual（人工填写，受保护不被覆盖）
+    #[serde(default)]
+    pub copy_meta: BTreeMap<String, String>,
+    /// 建单时固定的模板快照（v3 §2.1：模板后续编辑不影响存量单）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_snapshot: Option<ScriptTemplate>,
+    /// 复制来源工作单 id（v3 复制工作单）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_from_project_id: Option<String>,
+    /// 槽位备注/求助："segment_key/slot_code" → 备注原文（v3）
+    #[serde(default)]
+    pub slot_notes: BTreeMap<String, String>,
+    /// 反馈记录（v3）
+    #[serde(default)]
+    pub feedbacks: Vec<ProjectFeedback>,
+    /// 验收人（v3 双签验收）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_by: Option<String>,
+    /// 验收时间（v3）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<String>,
+    /// 验收轮数（v3）
+    #[serde(default)]
+    pub accept_rounds: u32,
+    /// 项目级画幅（9:16 默认 / 16:9 / 1:1），AI 段生成与合成取档（v3 §2.2）
+    #[serde(default)]
+    pub aspect_ratio: String,
+    /// draft/collecting/ready/storyboarding/rendering/done/accepted/failed
     pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl AdProject {
+    /// 生效模板：建单快照优先（v3 §2.1），无快照的存量单回落模板表
+    pub fn effective_template<'a>(&'a self, fallback: &'a ScriptTemplate) -> &'a ScriptTemplate {
+        self.template_snapshot.as_ref().unwrap_or(fallback)
+    }
+
+    /// 生效画幅：未设置时默认 9:16
+    pub fn effective_aspect_ratio(&self) -> &str {
+        match self.aspect_ratio.as_str() {
+            "" => "9:16",
+            other => other,
+        }
+    }
+}
+
+/// 分镜段实例（M2 §2.4）：AI 段生成状态 / 实拍段素材绑定
+///
+/// 唯一索引 (project_id, segment_key)，保证单段重生成是「更新」而非「追加」。
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AdSegment {
+    pub id: String,
+    pub project_id: String,
+    pub segment_key: String,
+    /// uploaded（实拍绑定）| ai_generated（AI 生成）
+    pub source: String,
+    /// 实拍段绑定的素材 id
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material_id: Option<String>,
+    /// AI 任务 id（Vidu）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_task_id: Option<String>,
+    /// AI 段视频落盘路径
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ai_video_path: Option<String>,
+    /// 运营编辑后的提示词（空 = 用模板渲染）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_prompt: Option<String>,
+    /// 成片该段时长（秒，下载后 ffprobe 实测）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_duration_secs: Option<f64>,
+    /// 该段口播台词快照（生成时）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_text: Option<String>,
+    /// pending | generating | ready | failed
+    pub status: String,
+    /// 失败原因（人话）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed_reason: Option<String>,
+    /// 已生成次数（产物目录 v{generation}）
+    #[serde(default)]
+    pub generation: u32,
+    /// 最近一次重生成时间
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub regenerated_at: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -210,8 +327,17 @@ pub struct ProjectMaterial {
     /// photo | video（按扩展名判定）
     pub kind: String,
     pub validation: MaterialValidation,
-    /// 运营复核通过（M1 上传即视为待复核，默认 true 方便流转）
+    /// 运营复核通过（v3 §2.3 语义：仅 pass 自动通过；warn 保持 false 等运营在分镜台「复核通过」）
     pub approved: bool,
+    /// 复用来源素材 id（v3：同内容槽位复用，指向原记录，不复制磁盘文件）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reused_from: Option<String>,
+    /// 转码原扩展名（heic/heif/webp/bmp → jpg，v3 §3.4）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transcoded_from: Option<String>,
+    /// 素材备注
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
     pub created_at: String,
 }
 
@@ -227,7 +353,29 @@ pub struct MediaProbe {
 }
 
 /// 用 ffprobe 探测媒体文件（图片/视频通用），自动处理旋转元数据
+///
+/// v3 §3.4：加 5 秒超时——损坏/超常文件不再无限占用工作线程。
+/// 内部在独立线程执行 ffprobe，超时后直接返回人话错误（线程随 ffprobe 自然结束）。
 pub fn probe_media(path: &str) -> Result<MediaProbe, String> {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    const PROBE_TIMEOUT_SECS: u64 = 5;
+
+    let path = path.to_string();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let result = probe_media_impl(&path);
+        let _ = tx.send(result);
+    });
+    match rx.recv_timeout(Duration::from_secs(PROBE_TIMEOUT_SECS)) {
+        Ok(result) => result,
+        Err(_) => Err("素材探测超时（5 秒），文件可能已损坏，请重新拍摄或导出后再上传".to_string()),
+    }
+}
+
+/// ffprobe 实际探测逻辑（由 [`probe_media`] 在独立线程中调用）
+fn probe_media_impl(path: &str) -> Result<MediaProbe, String> {
     let output = std::process::Command::new("ffprobe")
         .args([
             "-v",
@@ -293,6 +441,55 @@ pub fn probe_media(path: &str) -> Result<MediaProbe, String> {
         height,
         duration_secs,
     })
+}
+
+/// 需要转码为 JPG 的图片扩展名（v3 §3.4：iPhone 默认 HEIC、安卓常见 WebP、BMP）
+pub const TRANSCODE_TO_JPEG_EXTS: &[&str] = &["heic", "heif", "webp", "bmp"];
+
+/// 把 HEIC/HEIF/WebP/BMP 图片转码为 JPG（v3 §3.4，服务端无感处理，业务员不用关心格式）
+///
+/// 转码器按顺序尝试：sips（macOS 自带）→ heif-convert（libheif 工具）→ magick（ImageMagick）
+/// → ffmpeg（WebP/BMP 原生解码）。全部失败时返回人话错误（§7-13 不静默吞掉）。
+/// 成功时输出与输入同路径、扩展名替换为 jpg；调用方负责删除原始格式临时文件。
+pub fn transcode_image_to_jpeg(input_path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let out_path = input_path.with_extension("jpg");
+    let in_str = input_path.to_string_lossy().into_owned();
+    let out_str = out_path.to_string_lossy().into_owned();
+
+    let attempts: Vec<(&str, Vec<String>)> = vec![
+        (
+            "sips",
+            vec![
+                "-s".to_string(),
+                "format".to_string(),
+                "jpeg".to_string(),
+                in_str.clone(),
+                "--out".to_string(),
+                out_str.clone(),
+            ],
+        ),
+        ("heif-convert", vec![in_str.clone(), out_str.clone()]),
+        ("magick", vec![in_str.clone(), out_str.clone()]),
+        (
+            "ffmpeg",
+            vec!["-y".to_string(), "-i".to_string(), in_str.clone(), out_str.clone()],
+        ),
+    ];
+
+    for (cmd, args) in &attempts {
+        let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
+        if let Ok(output) = std::process::Command::new(cmd).args(&arg_refs).output() {
+            if output.status.success() && out_path.exists() {
+                return Ok(out_path);
+            }
+        }
+    }
+    Err("照片格式转换失败：请从手机相册重新选择照片上传，或改用 JPG 格式".to_string())
+}
+
+/// 文案字数统计口径（v3 §5.5）：按 Unicode 字符计，含标点、不含空白与换行
+pub fn count_copy_chars(text: &str) -> usize {
+    text.chars().filter(|c| !c.is_whitespace()).count()
 }
 
 /// 禁入镜项 → 人工复核提示文案（首期不做自动判定，M4 接视觉 LLM）
@@ -452,7 +649,7 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t1_product_ad".to_string(),
         name: "T1 产品广告四段式".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         segments: vec![
             TemplateSegment {
@@ -492,9 +689,10 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                     char_budget: Some(34),
                 }],
                 prompt_template: Some(
-                    "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的场景中，面对镜头自然口播，手部动作自然，像展示产品一样拿出 [@图3] 中的产品。".to_string(),
+                    "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的场景中，面对镜头自然口播，台词为「{pain_hook}」，手部动作自然，像展示产品一样拿出 [@图3] 中的产品。".to_string(),
                 ),
-                tts_copy_key: Some("pain_hook".to_string()),
+                // §8-1 拍板选 A（2026-12-26）：ai_host 段台词进 prompt，由 Vidu 原生音轨出声（口型同步）
+                tts_copy_key: None,
             },
             TemplateSegment {
                 key: "product_show".to_string(),
@@ -569,9 +767,10 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                     char_budget: Some(27),
                 }],
                 prompt_template: Some(
-                    "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的门店前台场景中，面对镜头微笑，做出邀请手势，亲切自然。".to_string(),
+                    "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的门店前台场景中，面对镜头微笑，做出邀请手势，台词为「{cta_copy}」，亲切自然。".to_string(),
                 ),
-                tts_copy_key: Some("cta_copy".to_string()),
+                // §8-1 拍板选 A：ai_host 段台词进 prompt，由 Vidu 原生音轨出声
+                tts_copy_key: None,
             },
         ],
     }
@@ -612,7 +811,7 @@ pub fn check_readiness(
     (missing.is_empty(), missing)
 }
 
-/// 依据素材/事实变化重算工作单状态（只在 collecting/ready 之间流转，不碰 storyboard 之后的态）
+/// 依据素材/事实变化重算工作单状态（collecting/ready/storyboarding 之间流转，不碰 rendering 之后的态）
 pub fn recompute_status(current: &str, is_ready: bool) -> String {
     match current {
         STATUS_DRAFT | STATUS_COLLECTING | STATUS_READY => {
@@ -622,8 +821,39 @@ pub fn recompute_status(current: &str, is_ready: bool) -> String {
                 STATUS_COLLECTING.to_string()
             }
         }
+        // 分镜期素材被改回不齐 → 回落采集（§1.6 分镜被改回）
+        STATUS_STORYBOARDING => {
+            if is_ready {
+                STATUS_STORYBOARDING.to_string()
+            } else {
+                STATUS_COLLECTING.to_string()
+            }
+        }
         other => other.to_string(),
     }
+}
+
+/// 渲染 AI 段提示词：模板骨架 + {fact_key}/{copy_key} 占位替换
+///
+/// - `[@图N]` 保留原样（Vidu subjects 协议按图1/图2… 主体名引用）
+/// - 未替换的 {placeholder} 清空（事实/文案缺失时不把占位符原样发给模型）
+pub fn render_prompt(
+    template: &ScriptTemplate,
+    segment_key: &str,
+    facts: &BTreeMap<String, String>,
+    copies: &BTreeMap<String, String>,
+) -> Option<String> {
+    let seg = template.segments.iter().find(|s| s.key == segment_key)?;
+    let mut out = seg.prompt_template.clone()?;
+    for (k, v) in facts {
+        out = out.replace(&format!("{{{}}}", k), v);
+    }
+    for (k, v) in copies {
+        out = out.replace(&format!("{{{}}}", k), v);
+    }
+    let re = regex::Regex::new(r"\{[a-zA-Z0-9_]+\}").ok()?;
+    out = re.replace_all(&out, "").to_string();
+    Some(out)
 }
 
 #[cfg(test)]
@@ -649,6 +879,15 @@ mod tests {
             name: "测试单".into(),
             fact_values: BTreeMap::new(),
             copy_values: BTreeMap::new(),
+            copy_meta: BTreeMap::new(),
+            template_snapshot: None,
+            copy_from_project_id: None,
+            slot_notes: BTreeMap::new(),
+            feedbacks: Vec::new(),
+            accepted_by: None,
+            accepted_at: None,
+            accept_rounds: 0,
+            aspect_ratio: String::new(),
             status: STATUS_COLLECTING.into(),
             created_at: String::new(),
             updated_at: String::new(),
@@ -672,5 +911,97 @@ mod tests {
         assert_eq!(recompute_status("collecting", true), "ready");
         assert_eq!(recompute_status("rendering", false), "rendering");
         assert_eq!(recompute_status("done", true), "done");
+    }
+
+    /// §8-1 拍板选 A：ai_host 段台词进 prompt、tts_copy_key 置空；live 旁白段保留 tts_copy_key
+    #[test]
+    fn test_t1_seed_audio_track_rule() {
+        let t = t1_product_ad_seed();
+        for seg in &t.segments {
+            if seg.seg_type == SEG_TYPE_AI_HOST {
+                assert!(
+                    seg.tts_copy_key.is_none(),
+                    "ai_host 段 {} 的 tts_copy_key 应为空（台词由 Vidu 原生音轨出声）",
+                    seg.key
+                );
+                let prompt = seg.prompt_template.as_deref().unwrap_or("");
+                assert!(
+                    prompt.contains("台词为「{"),
+                    "ai_host 段 {} 的提示词应包含台词占位",
+                    seg.key
+                );
+            } else if seg.seg_type == SEG_TYPE_LIVE {
+                assert!(
+                    seg.tts_copy_key.is_some(),
+                    "live 旁白段 {} 应保留 tts_copy_key（TTS 旁白）",
+                    seg.key
+                );
+            }
+        }
+    }
+
+    /// 文案字数口径：含标点、不含空白（§5.5）
+    #[test]
+    fn test_count_copy_chars() {
+        assert_eq!(count_copy_chars("熬夜之后脸，又暗又垮？"), 11);
+        assert_eq!(count_copy_chars("a b\nc"), 3);
+        assert_eq!(count_copy_chars(""), 0);
+    }
+
+    /// 模板快照：effective_template 快照优先，回落 fallback（§2.1）
+    #[test]
+    fn test_effective_template_snapshot_priority() {
+        let t = t1_product_ad_seed();
+        let mut p = AdProject {
+            id: "p2".into(),
+            template_id: t.id.clone(),
+            name: "快照单".into(),
+            fact_values: BTreeMap::new(),
+            copy_values: BTreeMap::new(),
+            copy_meta: BTreeMap::new(),
+            template_snapshot: None,
+            copy_from_project_id: None,
+            slot_notes: BTreeMap::new(),
+            feedbacks: Vec::new(),
+            accepted_by: None,
+            accepted_at: None,
+            accept_rounds: 0,
+            aspect_ratio: String::new(),
+            status: STATUS_COLLECTING.into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        // 无快照 → 回落 fallback
+        assert_eq!(p.effective_template(&t).id, t.id);
+        // 有快照 → 快照优先
+        let mut snap = t.clone();
+        snap.version = "9.9.9".to_string();
+        p.template_snapshot = Some(snap);
+        assert_eq!(p.effective_template(&t).version, "9.9.9");
+    }
+
+    /// 分镜期素材被改回不齐 → 回落采集（§1.6 分镜被改回）
+    #[test]
+    fn test_recompute_storyboarding_fallback() {
+        assert_eq!(recompute_status("storyboarding", false), "collecting");
+        assert_eq!(recompute_status("storyboarding", true), "storyboarding");
+        assert_eq!(recompute_status("rendering", false), "rendering");
+    }
+
+    /// 提示词渲染：占位替换、未填占位清空、[@图N] 保留（§5.1）
+    #[test]
+    fn test_render_prompt_placeholder() {
+        let t = t1_product_ad_seed();
+        let mut facts = BTreeMap::new();
+        facts.insert("product_name".to_string(), "测试面膜".to_string());
+        let mut copies = BTreeMap::new();
+        copies.insert("pain_hook".to_string(), "熬夜的皮肤救星来了".to_string());
+        let p = render_prompt(&t, "pain_point", &facts, &copies).unwrap();
+        assert!(p.contains("台词为「熬夜的皮肤救星来了」"));
+        assert!(!p.contains("{pain_hook}"));
+        // pain_point 提示词不引用 product_name；多余 fact 不产生副作用
+        assert!(!p.contains("{product_name}"));
+        assert!(p.contains("[@图1]"));
+        assert!(p.contains("[@图3]"));
     }
 }
