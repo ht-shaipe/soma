@@ -19,6 +19,12 @@ use crate::ffmpeg::Ffmpeg;
 const STEP_TIMEOUT_SECS: u64 = 900;
 
 /// 运行 ffmpeg 命令，失败返回 stderr 末尾（便于定位滤镜语法问题）
+///
+/// 设计决策（为什么）：stdout/stderr 用 piped 后必须在等待期间**持续排空**。
+/// 早期实现只在 try_wait 轮询到退出后才 wait_with_output，长编码时 ffmpeg 的
+/// 进度日志会写满 64KB 管道缓冲，子进程阻塞在 write 上永不退出（sample 采样
+/// 确认主线程卡在 av_log_default_callback → fputs → __write），只能等 900s
+/// 超时降级。现在用两个 reader 线程边等边排空，彻底消除死锁。
 fn run(ff: &Ffmpeg, args: &[String]) -> Result<(), SomaError> {
     let mut cmd = std::process::Command::new(&ff.path);
     cmd.args(args)
@@ -28,28 +34,30 @@ fn run(ff: &Ffmpeg, args: &[String]) -> Result<(), SomaError> {
         .spawn()
         .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg 启动失败: {}", e)))?;
 
+    // 立即接管管道并交给 reader 线程排空（read_to_end 会读到 EOF，即子进程退出）
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stdout 管道不可用".to_string()))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stderr 管道不可用".to_string()))?;
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut { stderr_pipe }, &mut buf);
+        buf
+    });
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut { stdout_pipe }, &mut buf);
+        buf
+    });
+
     let start = std::time::Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(status)) => {
-                let output = child
-                    .wait_with_output()
-                    .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg 输出读取失败: {}", e)))?;
-                if status.success() {
-                    return Ok(());
-                }
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                let tail: String = stderr
-                    .lines()
-                    .rev()
-                    .take(6)
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .rev()
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                return Err(SomaError::Ffmpeg(format!("ffmpeg 执行失败: {}", tail)));
-            }
+            Ok(Some(status)) => break status,
             Ok(None) => {
                 if start.elapsed() >= Duration::from_secs(STEP_TIMEOUT_SECS) {
                     let _ = child.kill();
@@ -63,7 +71,25 @@ fn run(ff: &Ffmpeg, args: &[String]) -> Result<(), SomaError> {
             }
             Err(e) => return Err(SomaError::Ffmpeg(format!("ffmpeg 等待失败: {}", e))),
         }
+    };
+    // 子进程已退出，reader 线程读到 EOF 后随即结束；join 失败只损失日志不影响判定
+    let output_err = stderr_reader.join().unwrap_or_default();
+    let _output_out = stdout_reader.join().unwrap_or_default();
+
+    if status.success() {
+        return Ok(());
     }
+    let stderr = String::from_utf8_lossy(&output_err);
+    let tail: String = stderr
+        .lines()
+        .rev()
+        .take(6)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join(" | ");
+    Err(SomaError::Ffmpeg(format!("ffmpeg 执行失败: {}", tail)))
 }
 
 fn ensure_parent(path: &str) -> Result<(), SomaError> {
@@ -404,8 +430,12 @@ pub fn mix_audio(
     }
 
     let count = mix_inputs.len();
+    // 设计决策（为什么）：amix=normalize=0 是线性叠加，人声顶格（AI 段 Vidu 原声
+    // 峰值可达 -0.3dB）+ BGM 铺底很容易超出 0 dBFS 硬削波，QC「成片峰值 ≤ -1.0
+    // dBFS」断言会正确拦截。混音后统一过 alimiter 砖墙限幅到 -1.5dB（0.841 线性
+    // 值，与旁白 loudnorm 的 TP 一致），level=false 防止限幅器自动抬增益。
     filter.push_str(&format!(
-        "{inputs}amix=inputs={count}:duration=longest:normalize=0,atrim=0:{total:.3}[out]",
+        "{inputs}amix=inputs={count}:duration=longest:normalize=0,alimiter=limit=0.841:level=false,atrim=0:{total:.3}[out]",
         inputs = mix_inputs.join(""),
         count = count,
         total = total_duration_secs

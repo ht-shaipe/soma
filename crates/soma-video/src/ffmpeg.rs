@@ -19,16 +19,41 @@ fn run_with_timeout(cmd: &mut std::process::Command) -> Result<std::process::Out
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg spawn failed: {}", e)))?;
+
+    // 设计决策（为什么）：等待期间必须持续排空管道。若等子进程退出后再
+    // wait_with_output，长编码的日志会写满 64KB 管道缓冲，ffmpeg 阻塞在
+    // 写 stderr 上永不退出，只能等超时（adrender::run 曾因此死锁 15 分钟）。
+    let stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stdout pipe unavailable".to_string()))?;
+    let stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stderr pipe unavailable".to_string()))?;
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut { stdout_pipe }, &mut buf);
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = std::io::Read::read_to_end(&mut { stderr_pipe }, &mut buf);
+        buf
+    });
+
     let timeout = Duration::from_secs(FFMPEG_TIMEOUT_SECS);
     match child.wait_timeout(timeout) {
         Ok(Some(status)) => {
-            let output = child
-                .wait_with_output()
-                .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg output read failed: {}", e)))?;
-            if !status.success() {
-                return Ok(output);
-            }
-            Ok(output)
+            // reader 线程在子进程退出读到 EOF 后即结束
+            let stdout = stdout_reader.join().unwrap_or_default();
+            let stderr = stderr_reader.join().unwrap_or_default();
+            let _ = child.wait();
+            Ok(std::process::Output {
+                status,
+                stdout,
+                stderr,
+            })
         }
         Ok(None) => {
             let _ = child.kill();

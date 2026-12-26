@@ -552,7 +552,6 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
     // Stage A：逐段规整 → 拼接
     update_render(run_id, RENDER_STAGE_VIDEO, 8);
     let offsets = plan.segment_offsets();
-    let mut clips: Vec<String> = Vec::new();
     for (i, seg) in plan.segments.iter().enumerate() {
         let out = stage_a_dir
             .join(format!("{}.mp4", seg.segment_key))
@@ -572,21 +571,15 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             );
             return Ok(());
         }
-        clips.push(out);
         let p = 8 + (i as u32 + 1) * 30 / plan.segments.len().max(1) as u32;
         update_render(run_id, RENDER_STAGE_VIDEO, p);
     }
 
-    let track = stage_a_dir
-        .join("track.mp4")
-        .to_string_lossy()
-        .to_string();
-    if let Err(e) = soma_video::adrender::concat_track(&ff, &clips, &track) {
-        fail_render(run_id, &format!("视频轨拼接失败：{}", e));
-        return Ok(());
-    }
-
-    // 字幕 PNG：失败降级为无字幕 + QC 警告，不阻塞成片
+    // 字幕叠加改为段级处理（设计决策，为什么）：原先拼接整轨后一次性叠加全部
+    // 字幕 PNG（本例 13 张 → 14 输入大滤镜图），在 ffmpeg 7 调度器下确定性死锁
+    // （sample 显示主线程 sch_wait、全部工作线程空闲，输出冻结在同一字节位置，
+    // 与日志管道无关——排空管道后依旧）。改为每段单独叠加段内字幕（2~6 张 PNG、
+    // ≤15s，与冒烟测试同形态），再 concat。某段失败降级为该段无字幕，不阻塞成片。
     let mut subtitle_warnings: Vec<String> = Vec::new();
     match render_subtitle_pngs(&mut plan, &subs_dir) {
         Ok(count) if count > 0 => log::info!("字幕 PNG 渲染完成：{} 条", count),
@@ -597,27 +590,54 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
         }
     }
 
-    let all_cues: Vec<soma_core::render::SubtitleCue> = plan
-        .segments
-        .iter()
-        .flat_map(|s| s.subtitles.clone())
-        .collect();
+    let mut final_clips: Vec<String> = Vec::new();
+    for (idx, seg) in plan.segments.iter().enumerate() {
+        let raw = stage_a_dir
+            .join(format!("{}.mp4", seg.segment_key))
+            .to_string_lossy()
+            .to_string();
+        // 段内字幕时间窗 = 全局时间 - 段偏移
+        let offset = offsets[idx];
+        let seg_cues: Vec<soma_core::render::SubtitleCue> = seg
+            .subtitles
+            .iter()
+            .map(|c| soma_core::render::SubtitleCue {
+                text: c.text.clone(),
+                start_secs: (c.start_secs - offset).max(0.0),
+                end_secs: (c.end_secs - offset).max(0.0),
+                png_path: c.png_path.clone(),
+            })
+            .collect();
+        let out = stage_a_dir
+            .join(format!("{}_sub.mp4", seg.segment_key))
+            .to_string_lossy()
+            .to_string();
+        match soma_video::adrender::overlay_subtitles(
+            &ff,
+            &raw,
+            &seg_cues,
+            plan.width,
+            plan.height,
+            &out,
+        ) {
+            Ok(_) => final_clips.push(out),
+            Err(e) => {
+                log::warn!("段「{}」字幕叠加失败，该段使用无字幕轨：{}", seg.title, e);
+                subtitle_warnings.push(format!("段「{}」字幕叠加失败：{}", seg.title, e));
+                final_clips.push(raw);
+            }
+        }
+        let p = 8 + 30 + (idx as u32 + 1) * 4 / plan.segments.len().max(1) as u32;
+        update_render(run_id, RENDER_STAGE_VIDEO, p);
+    }
+
     let subtitled = stage_a_dir
         .join("track_subs.mp4")
         .to_string_lossy()
         .to_string();
-    if let Err(e) = soma_video::adrender::overlay_subtitles(
-        &ff,
-        &track,
-        &all_cues,
-        plan.width,
-        plan.height,
-        &subtitled,
-    ) {
-        log::warn!("字幕叠加失败，使用无字幕轨：{}", e);
-        subtitle_warnings.push(format!("字幕叠加失败：{}", e));
-        std::fs::copy(&track, &subtitled)
-            .map_err(|e| SomaError::VideoGen(format!("复制视频轨失败: {}", e)))?;
+    if let Err(e) = soma_video::adrender::concat_track(&ff, &final_clips, &subtitled) {
+        fail_render(run_id, &format!("视频轨拼接失败：{}", e));
+        return Ok(());
     }
     update_render(run_id, RENDER_STAGE_VIDEO, 42);
 
