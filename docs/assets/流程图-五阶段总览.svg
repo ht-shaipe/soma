@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 470" width="100%" role="img">
+  <title>广告工厂全流程五阶段总览</title>
+  <desc>开单、采集、分镜、合成、验收五个阶段，标注各阶段角色、要点与产出。</desc>
+  <defs>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <g font-family="'PingFang SC','Microsoft YaHei',sans-serif">
+    <g>
+      <rect x="40" y="40" width="600" height="64" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="64" cy="72" r="12" fill="#2563eb"/>
+      <text x="64" y="76" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" fill="#ffffff">1</text>
+      <text x="86" y="66" font-size="14" font-weight="500" fill="#1f2937">开单</text>
+      <rect x="84" y="74" width="46" height="18" rx="9" fill="#eef4fd"/>
+      <text x="107" y="87" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#2563eb">运营</text>
+      <text x="210" y="66" font-size="12" fill="#1f2937">选模板或复制历史单；建单即固定模板快照</text>
+      <text x="210" y="90" font-size="12" fill="#6b7280">产出：拍摄清单链接 / 二维码，发业务员</text>
+    </g>
+    <line x1="340" y1="104" x2="340" y2="122" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="40" y="126" width="600" height="64" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="64" cy="158" r="12" fill="#0d9488"/>
+      <text x="64" y="162" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" fill="#ffffff">2</text>
+      <text x="86" y="152" font-size="14" font-weight="500" fill="#1f2937">采集</text>
+      <rect x="84" y="160" width="90" height="18" rx="9" fill="#e6f6f2"/>
+      <text x="129" y="173" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#0d9488">业务员 · 手机</text>
+      <text x="210" y="152" font-size="12" fill="#1f2937">按清单拍传填事实；转码无感 + 硬校验；槽位复用；卡壳备注求助</text>
+      <text x="210" y="176" font-size="12" fill="#6b7280">产出：素材齐 + 事实齐 → ready（通知运营）</text>
+    </g>
+    <line x1="340" y1="190" x2="340" y2="208" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="40" y="212" width="600" height="64" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="64" cy="244" r="12" fill="#2563eb"/>
+      <text x="64" y="248" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" fill="#ffffff">3</text>
+      <text x="86" y="238" font-size="14" font-weight="500" fill="#1f2937">分镜</text>
+      <rect x="84" y="246" width="46" height="18" rx="9" fill="#eef4fd"/>
+      <text x="107" y="259" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#2563eb">运营</text>
+      <text x="210" y="238" font-size="12" fill="#1f2937">实拍段绑素材、AI 段编辑提示词；业务员只读核对事实；warn 复核 + 成本预估</text>
+      <text x="210" y="262" font-size="12" fill="#6b7280">产出：分镜时间轴 →「开始合成」</text>
+    </g>
+    <line x1="340" y1="276" x2="340" y2="294" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="40" y="298" width="600" height="64" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="64" cy="330" r="12" fill="#2563eb"/>
+      <text x="64" y="334" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" fill="#ffffff">4</text>
+      <text x="86" y="324" font-size="14" font-weight="500" fill="#1f2937">合成</text>
+      <rect x="84" y="332" width="96" height="18" rx="9" fill="#eef4fd"/>
+      <text x="132" y="345" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#2563eb">系统 · 全自动</text>
+      <text x="210" y="324" font-size="12" fill="#1f2937">AI 段调 Vidu（失败重试 2 次）；三段式合成；QC 8 类断言</text>
+      <text x="210" y="348" font-size="12" fill="#6b7280">产出：成片 + QC 报告，done 通知双方</text>
+    </g>
+    <line x1="340" y1="362" x2="340" y2="380" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="40" y="384" width="600" height="64" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="64" cy="416" r="12" fill="#2563eb"/>
+      <text x="64" y="420" text-anchor="middle" dominant-baseline="central" font-size="12" font-weight="500" fill="#ffffff">5</text>
+      <text x="86" y="410" font-size="14" font-weight="500" fill="#1f2937">验收</text>
+      <rect x="84" y="418" width="104" height="18" rx="9" fill="#eef4fd"/>
+      <text x="136" y="431" text-anchor="middle" dominant-baseline="central" font-size="11" fill="#2563eb">运营 + 业务员</text>
+      <text x="210" y="410" font-size="12" fill="#1f2937">运营预览（单段重生成）；业务员确认 → accepted；打回只重跑受影响段</text>
+      <text x="210" y="434" font-size="12" fill="#6b7280">产出：归档四件套（成片 / 素材 / 分镜表 JSON / QC 报告）</text>
+    </g>
+  </g>
+</svg>
