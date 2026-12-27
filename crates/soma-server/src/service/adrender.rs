@@ -611,8 +611,11 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
                 plan.segments[idx].audio.source = AUDIO_SOURCE_NONE.to_string();
                 continue;
             }
+            // 注意后缀必须是 .wav：concat_tts_lines 统一重编码为 pcm_s16le（WAV 编码），
+            // 写进 .mp3 容器会被 ffmpeg 拒绝（"Exactly one MP3 audio stream is required"），
+            // 对话段逐句拼接首次被走到时暴露（2026-12-27）。独白回退路径仍走 .tts.mp3（TTS 直接产出）。
             let merged = audio_dir
-                .join(format!("{}.tts.mp3", key))
+                .join(format!("{}.tts.wav", key))
                 .to_string_lossy()
                 .to_string();
             match soma_video::adrender::concat_tts_lines(&ff, &line_paths, &merged) {

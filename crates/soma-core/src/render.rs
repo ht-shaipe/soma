@@ -108,7 +108,7 @@ pub struct SegmentAudioPlan {
     /// 对话段逐句台词（非空时逐句按各自音色合成后拼接，tts_text 仅作兜底）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tts_lines: Vec<SegmentTtsLine>,
-    /// TTS 产物路径（渲染前生成，落盘 `audio/{segment_key}.tts.mp3`）
+    /// TTS 产物路径（渲染前生成，落盘 `audio/{segment_key}.tts.mp3`；对话段逐句拼接产物为 `.tts.wav`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_path: Option<String>,
     /// 段内延迟（毫秒），用于旁白留白

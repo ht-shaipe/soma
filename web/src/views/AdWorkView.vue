@@ -35,9 +35,9 @@
       <el-table-column label="操作" width="360" fixed="right">
         <template #default="{ row }">
           <el-button type="primary" size="small" @click="goCollect(row.project.id)">采集页</el-button>
-          <!-- 分镜台：素材齐备/分镜确认中时开放（M2） -->
+          <!-- 分镜台：素材齐备/分镜确认中/渲染中/合成失败均开放（失败可直接重新合成，后端仅拦 accepted） -->
           <el-button
-            v-if="row.project.status === 'ready' || row.project.status === 'storyboarding'"
+            v-if="['ready', 'storyboarding', 'rendering', 'failed'].includes(row.project.status)"
             type="success"
             size="small"
             plain
