@@ -75,6 +75,7 @@ fn seg(key: &str, title: &str, path: &Path, png: &Path, offset_hint: f64) -> Seg
         audio: SegmentAudioPlan {
             source: AUDIO_SOURCE_VIDEO.to_string(),
             tts_text: None,
+            tts_lines: vec![],
             tts_path: None,
             delay_ms: 0,
             volume: 1.0,
@@ -84,7 +85,9 @@ fn seg(key: &str, title: &str, path: &Path, png: &Path, offset_hint: f64) -> Seg
             start_secs: offset_hint + 0.2,
             end_secs: offset_hint + 1.6,
             png_path: Some(png.to_string_lossy().to_string()),
+            style: None,
         }],
+        title_overlays: vec![],
         endcard_png: None,
         fade_in_secs: 0.2,
         fade_out_secs: 0.2,
@@ -132,8 +135,15 @@ fn test_three_stage_compose_smoke() {
     let mut clips = Vec::new();
     for s in &plan.segments {
         let out = dir.join("stage_a").join(format!("{}.mp4", s.segment_key));
-        adrender::normalize_segment(&ff, s, plan.width, plan.height, plan.fps, &out.to_string_lossy())
-            .expect("Stage A 规整失败");
+        adrender::normalize_segment(
+            &ff,
+            s,
+            plan.width,
+            plan.height,
+            plan.fps,
+            &out.to_string_lossy(),
+        )
+        .expect("Stage A 规整失败");
         clips.push(out.to_string_lossy().to_string());
     }
 
@@ -176,8 +186,13 @@ fn test_three_stage_compose_smoke() {
     )
     .expect("混音失败");
 
-    adrender::mux(&ff, &subtitled.to_string_lossy(), &mixed.to_string_lossy(), &plan.output_path)
-        .expect("封装失败");
+    adrender::mux(
+        &ff,
+        &subtitled.to_string_lossy(),
+        &mixed.to_string_lossy(),
+        &plan.output_path,
+    )
+    .expect("封装失败");
 
     let probe = soma_core::workorder::probe_media(&plan.output_path).expect("成片探测失败");
     assert_eq!((probe.width, probe.height), (1080, 1920));

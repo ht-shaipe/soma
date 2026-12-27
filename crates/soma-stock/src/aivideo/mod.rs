@@ -143,11 +143,7 @@ pub fn create_provider(
             Ok(Box::new(minimax::MinimaxVideo::new(api_key, model)))
         }
         "vidu" => {
-            let api_key = conf
-                .app
-                .vidu_video_api_key
-                .as_deref()
-                .unwrap_or("");
+            let api_key = conf.app.vidu_video_api_key.as_deref().unwrap_or("");
             if api_key.is_empty() {
                 return Err(SomaError::VideoGen("Vidu 视频 API Key 未配置".into()));
             }

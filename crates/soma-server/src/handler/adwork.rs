@@ -21,11 +21,11 @@ use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
     check_readiness, count_copy_chars, render_prompt, transcode_image_to_jpeg, validate_media,
-    AdProject, MaterialSlot, ProjectFeedback, ProjectMaterial, SlotRules,
-    SEG_SOURCE_AI, SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED, SEG_STATUS_GENERATING,
-    SEG_STATUS_PENDING, SEG_STATUS_READY, SEG_TYPE_AI_HOST, STATUS_COLLECTING, STATUS_DRAFT,
-    STATUS_READY, STATUS_STORYBOARDING, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, TRANSCODE_TO_JPEG_EXTS,
-    VALIDATION_PASS, VALIDATION_REJECT, VALIDATION_WARN,
+    AdProject, MaterialSlot, ProjectFeedback, ProjectMaterial, SlotRules, SEG_SOURCE_AI,
+    SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING,
+    SEG_STATUS_READY, SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING,
+    STATUS_DRAFT, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
+    VALIDATION_REJECT, VALIDATION_WARN,
 };
 use soma_core::{filter, models, utils};
 use std::collections::BTreeMap;
@@ -70,15 +70,16 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "render_get" => render_get(param).await,
         "render_list" => render_list(param).await,
         "review_submit" => review_submit(param).await,
-        "upload" => Err(error!("素材上传请使用 /api/v1/adwork/upload 接口（multipart/form-data）")),
+        "upload" => Err(error!(
+            "素材上传请使用 /api/v1/adwork/upload 接口（multipart/form-data）"
+        )),
         _ => Err(error!("不支持的方法: adwork.{}", param.method)),
     }
 }
 
 /// 内置模板列表
 async fn template_list() -> Result<Value> {
-    let templates = ad_store::with_ad_store(|s| s.list_templates())
-        .map_err(|e| error!("{}", e))?;
+    let templates = ad_store::with_ad_store(|s| s.list_templates()).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "list": templates.iter().map(|t| jv(t)).collect::<Vec<Value>>(),
         "total": templates.len(),
@@ -181,11 +182,10 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
         }
     }
 
-    let created = ad_store::with_ad_store(|s| s.create_project(project))
-        .map_err(|e| error!("{}", e))?;
+    let created =
+        ad_store::with_ad_store(|s| s.create_project(project)).map_err(|e| error!("{}", e))?;
     for m in &carried_materials {
-        ad_store::with_ad_store(|s| s.insert_material(m.clone()))
-            .map_err(|e| error!("{}", e))?;
+        ad_store::with_ad_store(|s| s.insert_material(m.clone())).map_err(|e| error!("{}", e))?;
     }
     if !carried_materials.is_empty() {
         log::info!(
@@ -200,8 +200,7 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
 
 /// 工作单列表（带状态中文标签与槽位覆盖进度）
 async fn project_list() -> Result<Value> {
-    let projects = ad_store::with_ad_store(|s| s.list_projects())
-        .map_err(|e| error!("{}", e))?;
+    let projects = ad_store::with_ad_store(|s| s.list_projects()).map_err(|e| error!("{}", e))?;
     let mut list: Vec<Value> = Vec::new();
     for p in &projects {
         let (done, total) = ad_store::slot_coverage(&p.id).unwrap_or((0, 0));
@@ -226,8 +225,8 @@ async fn project_get(param: &RequestParameter) -> Result<Value> {
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
-    let materials = ad_store::with_ad_store(|s| s.list_materials(&id))
-        .map_err(|e| error!("{}", e))?;
+    let materials =
+        ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
     let (_, missing) = check_readiness(&template, &project, &materials);
     Ok(value!({
         "project": jv(&project),
@@ -238,7 +237,10 @@ async fn project_get(param: &RequestParameter) -> Result<Value> {
 }
 
 /// 从 tube Value 对象里抽取字符串 map（事实字段/文案表单）
-fn extract_string_map(param: &RequestParameter, key: &str) -> std::collections::BTreeMap<String, String> {
+fn extract_string_map(
+    param: &RequestParameter,
+    key: &str,
+) -> std::collections::BTreeMap<String, String> {
     let mut map = std::collections::BTreeMap::new();
     if let Some(obj) = param.value.get(key).and_then(|v| v.as_object()) {
         for (k, v) in obj.iter() {
@@ -279,17 +281,15 @@ async fn project_update_facts(param: &RequestParameter) -> Result<Value> {
                 project.copy_values.insert(k, v);
             }
         }
-        ad_store::with_ad_store(|s| s.update_project(&project))
-            .map_err(|e| error!("{}", e))?;
+        ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
     }
 
-    let updated = ad_store::recompute_and_save_project_status(&id)
-        .map_err(|e| error!("{}", e))?;
+    let updated = ad_store::recompute_and_save_project_status(&id).map_err(|e| error!("{}", e))?;
     let template = ad_store::with_ad_store(|s| s.get_template(&updated.template_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("模板 {} 不存在", updated.template_id))?;
-    let materials = ad_store::with_ad_store(|s| s.list_materials(&id))
-        .map_err(|e| error!("{}", e))?;
+    let materials =
+        ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
     let (_, missing) = check_readiness(&template, &updated, &materials);
     Ok(value!({
         "project": jv(&updated),
@@ -300,8 +300,7 @@ async fn project_update_facts(param: &RequestParameter) -> Result<Value> {
 /// 删除工作单（连带素材记录；磁盘文件保留不删，避免误删原始素材）
 async fn project_delete(param: &RequestParameter) -> Result<Value> {
     let id = param.value.get_def_string("id", "");
-    let ok = ad_store::with_ad_store(|s| s.delete_project(&id))
-        .map_err(|e| error!("{}", e))?;
+    let ok = ad_store::with_ad_store(|s| s.delete_project(&id)).map_err(|e| error!("{}", e))?;
     Ok(value!({ "ok": ok }))
 }
 
@@ -395,9 +394,14 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
         }
     };
 
-    if ![STATUS_DRAFT, STATUS_COLLECTING, STATUS_READY, STATUS_STORYBOARDING]
-        .iter()
-        .any(|s| project.status == **s)
+    if ![
+        STATUS_DRAFT,
+        STATUS_COLLECTING,
+        STATUS_READY,
+        STATUS_STORYBOARDING,
+    ]
+    .iter()
+    .any(|s| project.status == **s)
     {
         return tube_web::response::get_error(error!(
             "工作单当前状态是「{}」，不能继续上传素材",
@@ -451,8 +455,10 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
     if !models::FILE_TYPE_IMAGES.contains(&ext.as_str())
         && !models::FILE_TYPE_VIDEOS.contains(&ext.as_str())
     {
-        return tube_web::response::get_error(error!("仅支持照片（JPG/PNG/HEIC）或视频（MP4/MOV）"))
-            .unwrap_or(HttpResponse::BadRequest().finish());
+        return tube_web::response::get_error(error!(
+            "仅支持照片（JPG/PNG/HEIC）或视频（MP4/MOV）"
+        ))
+        .unwrap_or(HttpResponse::BadRequest().finish());
     }
     let is_video_ext = models::FILE_TYPE_VIDEOS.contains(&ext.as_str());
     if !is_video_ext && file_bytes.len() > MAX_UPLOAD_PHOTO_BYTES {
@@ -501,15 +507,14 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
     let v_kind = slot_kind.clone();
     let v_rules = rules.clone();
     let v_name = original_name.clone();
-    let validation = match web::block(move || validate_media(&v_path, &v_kind, &v_rules, &v_name))
-        .await
-    {
-        Ok(v) => v,
-        Err(e) => {
-            return tube_web::response::get_error(error!("素材校验执行失败: {}", e))
-                .unwrap_or(HttpResponse::BadRequest().finish())
-        }
-    };
+    let validation =
+        match web::block(move || validate_media(&v_path, &v_kind, &v_rules, &v_name)).await {
+            Ok(v) => v,
+            Err(e) => {
+                return tube_web::response::get_error(error!("素材校验执行失败: {}", e))
+                    .unwrap_or(HttpResponse::BadRequest().finish())
+            }
+        };
 
     let record = ProjectMaterial {
         id: utils::get_uuid(),
@@ -547,9 +552,7 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
         None
     };
 
-    let project_value = project_after
-        .map(|p| jv(&p))
-        .unwrap_or(Value::Null);
+    let project_value = project_after.map(|p| jv(&p)).unwrap_or(Value::Null);
     let result = value!({
         "material": jv(&inserted),
         "project": project_value,
@@ -601,8 +604,8 @@ async fn shotlist_get(param: &RequestParameter) -> Result<Value> {
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
-    let materials = ad_store::with_ad_store(|s| s.list_materials(&id))
-        .map_err(|e| error!("{}", e))?;
+    let materials =
+        ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
 
     // 当前版本 = 该槽位最新一条非拒收记录（§2.3）
     let current_of = |seg_key: &str, slot: &str| -> Option<&ProjectMaterial> {
@@ -698,9 +701,14 @@ async fn material_reuse(param: &RequestParameter) -> Result<Value> {
     let project = ad_store::with_ad_store(|s| s.get_project(&project_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", project_id))?;
-    if ![STATUS_DRAFT, STATUS_COLLECTING, STATUS_READY, STATUS_STORYBOARDING]
-        .iter()
-        .any(|s| project.status == **s)
+    if ![
+        STATUS_DRAFT,
+        STATUS_COLLECTING,
+        STATUS_READY,
+        STATUS_STORYBOARDING,
+    ]
+    .iter()
+    .any(|s| project.status == **s)
     {
         return Err(error!(
             "工作单当前状态是「{}」，不能调整素材",
@@ -731,8 +739,16 @@ async fn material_reuse(param: &RequestParameter) -> Result<Value> {
     if slot.kind != source.kind {
         return Err(error!(
             "槽位类型不匹配：该槽位需要{}，来源素材是{}",
-            if slot.kind == SLOT_KIND_VIDEO { "视频" } else { "照片" },
-            if source.kind == SLOT_KIND_VIDEO { "视频" } else { "照片" }
+            if slot.kind == SLOT_KIND_VIDEO {
+                "视频"
+            } else {
+                "照片"
+            },
+            if source.kind == SLOT_KIND_VIDEO {
+                "视频"
+            } else {
+                "照片"
+            }
         ));
     }
 
@@ -751,10 +767,10 @@ async fn material_reuse(param: &RequestParameter) -> Result<Value> {
         transcoded_from: source.transcoded_from.clone(),
         note: None,
     };
-    let inserted = ad_store::with_ad_store(|s| s.insert_material(record))
-        .map_err(|e| error!("{}", e))?;
-    let updated = ad_store::recompute_and_save_project_status(&project_id)
-        .map_err(|e| error!("{}", e))?;
+    let inserted =
+        ad_store::with_ad_store(|s| s.insert_material(record)).map_err(|e| error!("{}", e))?;
+    let updated =
+        ad_store::recompute_and_save_project_status(&project_id).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "material": jv(&inserted),
         "project": jv(&updated),
@@ -775,7 +791,11 @@ async fn slot_note(param: &RequestParameter) -> Result<Value> {
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", project_id))?;
     let key = format!("{}/{}", segment_key, slot_code);
-    let changed = project.slot_notes.get(&key).map(|old| old != &note).unwrap_or(!note.is_empty());
+    let changed = project
+        .slot_notes
+        .get(&key)
+        .map(|old| old != &note)
+        .unwrap_or(!note.is_empty());
     if note.is_empty() {
         project.slot_notes.remove(&key);
     } else {
@@ -786,7 +806,10 @@ async fn slot_note(param: &RequestParameter) -> Result<Value> {
     if changed && !note.is_empty() {
         crate::service::notify_hook::fire_adwork_event(
             "采集槽位求助".to_string(),
-            format!("「{}」在 {} 段 / {} 槽位留言：{}", project.name, segment_key, slot_code, note),
+            format!(
+                "「{}」在 {} 段 / {} 槽位留言：{}",
+                project.name, segment_key, slot_code, note
+            ),
             None,
         );
     }
@@ -840,16 +863,14 @@ async fn material_approve(param: &RequestParameter) -> Result<Value> {
     let material = ad_store::with_ad_store(|s| s.get_material(&material_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("素材 {} 不存在", material_id))?;
-    if material.validation.status != VALIDATION_PASS
-        && material.validation.status != "warn"
-    {
+    if material.validation.status != VALIDATION_PASS && material.validation.status != "warn" {
         return Err(error!("已拒收的素材不能复核，请重新上传"));
     }
     let mut m = material;
     m.approved = true;
     ad_store::with_ad_store(|s| s.update_material(&m)).map_err(|e| error!("{}", e))?;
-    let project = ad_store::with_ad_store(|s| s.get_project(&m.project_id))
-        .map_err(|e| error!("{}", e))?;
+    let project =
+        ad_store::with_ad_store(|s| s.get_project(&m.project_id)).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "material": jv(&m),
         "project": project.map(|p| jv(&p)).unwrap_or(Value::Null),
@@ -881,20 +902,46 @@ async fn try_generate_copies(
     provider: &str,
     facts_json: &str,
     segments_json: &str,
+    context_note: &str,
     conf: &crate::config::Config,
 ) -> Option<BTreeMap<String, String>> {
-    let raw = soma_feature::llm::generate_ad_copies(
+    let raw = match soma_feature::llm::generate_ad_copies_with_context(
         provider,
         facts_json,
         segments_json,
         "",
+        context_note,
         &conf.app,
     )
     .await
-    .ok()?;
-    let json_text = extract_json_object(&raw)?;
-    let v: serde_json::Value = serde_json::from_str(&json_text).ok()?;
-    let arr = v.get("segments")?.as_array()?;
+    {
+        Ok(r) => r,
+        Err(e) => {
+            log::warn!("LLM 文案生成调用失败：{}", e);
+            return None;
+        }
+    };
+    let json_text = match extract_json_object(&raw) {
+        Some(t) => t,
+        None => {
+            log::warn!("LLM 文案输出无法提取 JSON：{:.200}", raw);
+            return None;
+        }
+    };
+    let v: serde_json::Value = match serde_json::from_str(&json_text) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("LLM 文案 JSON 解析失败：{}；原文：{:.200}", e, json_text);
+            return None;
+        }
+    };
+    let arr = match v.get("segments").and_then(|s| s.as_array()) {
+        Some(a) => a,
+        None => {
+            log::warn!("LLM 文案 JSON 缺少 segments 数组：{:.200}", json_text);
+            return None;
+        }
+    };
     let mut map = BTreeMap::new();
     for item in arr {
         let key = item.get("key")?.as_str()?.to_string();
@@ -921,7 +968,10 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
 
     // 组装待填字段：manual 受保护/模板指定手写的字段跳过（force 时允许覆盖，用户显式点击 = 放弃手写版本）
-    let mut targets: Vec<(String, String, u32, String)> = Vec::new(); // (segment_key, copy_key, budget, label)
+    // 元组： (segment_key, copy_key, budget, label, role, perspective)
+    // role/perspective 来自模板（对话角色 / 叙事视角），透传给 LLM 约束口吻（借鉴丸美样片 2026-12-27）
+    let mut targets: Vec<(String, String, u32, String, Option<String>, Option<String>)> =
+        Vec::new();
     let mut skipped_manual = 0usize;
     for seg in &template.segments {
         if !only_seg.is_empty() && seg.key != only_seg {
@@ -945,17 +995,21 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
             let budget = cf
                 .char_budget
                 .unwrap_or_else(|| (seg.target_duration_secs * 4.5) as u32);
-            targets.push((seg.key.clone(), cf.key.clone(), budget, cf.label.clone()));
+            targets.push((
+                seg.key.clone(),
+                cf.key.clone(),
+                budget,
+                cf.label.clone(),
+                cf.role.clone(),
+                seg.narrative_perspective.clone(),
+            ));
         }
     }
 
     let mut warnings: Vec<String> = Vec::new();
     if targets.is_empty() {
         if !only_seg.is_empty() {
-            return Err(error!(
-                "段 {} 不存在或没有可生成的台词字段",
-                only_seg
-            ));
+            return Err(error!("段 {} 不存在或没有可生成的台词字段", only_seg));
         }
         return Ok(value!({
             "project": jv(&project),
@@ -972,45 +1026,101 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let segments_json = serde_json::to_string(
         &targets
             .iter()
-            .map(|(seg_key, _ck, budget, label)| {
-                serde_json::json!({"key": seg_key, "label": label, "char_budget": budget})
+            .map(|(_seg_key, ck, budget, label, role, perspective)| {
+                // 注意：这里给 LLM 的 key 必须是文案字段 key（ck），因为返回结果按 ck 回填 copy_values；
+                // 之前传段 key 导致「LLM 正常返回但全部查空」的静默失败（2026-12-27 修复）
+                let mut item =
+                    serde_json::json!({"key": ck, "label": label, "char_budget": budget});
+                if let Some(r) = role {
+                    item["role"] = serde_json::json!(r);
+                }
+                if let Some(p) = perspective {
+                    item["perspective"] = serde_json::json!(p);
+                }
+                item
             })
             .collect::<Vec<_>>(),
     )
     .unwrap_or_else(|_| "[]".to_string());
 
     // 整单一次生成；解析失败重试 1 次，再失败按段降级（§5.5），仍失败保留现状不阻塞分镜台
-    let mut filled_map = match try_generate_copies(provider, &facts_json, &segments_json, &conf)
-        .await
+    // 单段重写时携带其他段落当前台词作为联动上下文（整单生成传空，LLM 本来就看得到全部段）
+    let context_note = if !only_seg.is_empty() {
+        template
+            .segments
+            .iter()
+            .filter(|sg| sg.key != only_seg)
+            .flat_map(|sg| {
+                sg.copy_fields.iter().filter_map(|cf| {
+                    let text = project
+                        .copy_values
+                        .get(&cf.key)
+                        .map(|v| v.trim())
+                        .filter(|v| !v.is_empty())?;
+                    Some(format!("- {}（{}）：{}", sg.title, cf.label, text))
+                })
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        String::new()
+    };
+
+    let mut filled_map = match try_generate_copies(
+        provider,
+        &facts_json,
+        &segments_json,
+        &context_note,
+        &conf,
+    )
+    .await
     {
         Some(m) => m,
-        None => match try_generate_copies(provider, &facts_json, &segments_json, &conf).await {
-            Some(m) => m,
-            None => {
-                warnings.push("整单文案生成失败（已重试），改为逐段生成".to_string());
-                let mut m = BTreeMap::new();
-                for (seg_key, ck, budget, label) in &targets {
-                    let seg_json = serde_json::to_string(&vec![serde_json::json!({
-                        "key": seg_key,
-                        "label": label,
-                        "char_budget": budget
-                    })])
-                    .unwrap_or_default();
-                    if let Some(part) =
-                        try_generate_copies(provider, &facts_json, &seg_json, &conf).await
-                    {
-                        if let Some(text) = part.get(seg_key) {
-                            m.insert(ck.clone(), text.clone());
+        None => {
+            match try_generate_copies(provider, &facts_json, &segments_json, &context_note, &conf)
+                .await
+            {
+                Some(m) => m,
+                None => {
+                    warnings.push("整单文案生成失败（已重试），改为逐段生成".to_string());
+                    let mut m = BTreeMap::new();
+                    for (seg_key, ck, budget, label, role, perspective) in &targets {
+                        let mut item = serde_json::json!({
+                            // 与整单路径同口径：key 用文案字段 key（ck），返回按 ck 回填
+                            "key": ck,
+                            "label": label,
+                            "char_budget": budget
+                        });
+                        if let Some(r) = role {
+                            item["role"] = serde_json::json!(r);
+                        }
+                        if let Some(p) = perspective {
+                            item["perspective"] = serde_json::json!(p);
+                        }
+                        let _ = seg_key;
+                        let seg_json = serde_json::to_string(&vec![item]).unwrap_or_default();
+                        if let Some(part) = try_generate_copies(
+                            provider,
+                            &facts_json,
+                            &seg_json,
+                            &context_note,
+                            &conf,
+                        )
+                        .await
+                        {
+                            if let Some(text) = part.get(ck) {
+                                m.insert(ck.clone(), text.clone());
+                            }
                         }
                     }
+                    m
                 }
-                m
             }
-        },
+        }
     };
 
     let mut filled = 0usize;
-    for (_seg_key, ck, budget, label) in &targets {
+    for (_seg_key, ck, budget, label, _role, _perspective) in &targets {
         let text = match filled_map.remove(ck) {
             Some(t) => t.trim().to_string(),
             None => continue,
@@ -1077,10 +1187,10 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
-    let materials = ad_store::with_ad_store(|s| s.list_materials(&id))
-        .map_err(|e| error!("{}", e))?;
-    let segments_records = ad_store::with_ad_store(|s| s.list_segments(&id))
-        .map_err(|e| error!("{}", e))?;
+    let materials =
+        ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
+    let segments_records =
+        ad_store::with_ad_store(|s| s.list_segments(&id)).map_err(|e| error!("{}", e))?;
 
     // ready → storyboarding（幂等；其他状态不动）
     if project.status == STATUS_READY {
@@ -1104,21 +1214,33 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         // 文案（AI 段台词来源；实拍段旁白走剪映，M3 消费）
         let mut copies_json: Vec<Value> = Vec::new();
         for cf in &seg.copy_fields {
-            let text = project.copy_values.get(&cf.key).cloned().unwrap_or_default();
+            let text = project
+                .copy_values
+                .get(&cf.key)
+                .cloned()
+                .unwrap_or_default();
             let chars = count_copy_chars(&text);
             let over = cf.char_budget.map(|b| chars > b as usize).unwrap_or(false);
             if over {
                 warnings.push(format!(
                     "段「{}」文案「{}」{} 字超预算 {} 字（可保存，开始合成时会被拦截）",
-                    seg.title, cf.label, chars, cf.char_budget.unwrap_or(0)
+                    seg.title,
+                    cf.label,
+                    chars,
+                    cf.char_budget.unwrap_or(0)
                 ));
             }
             if text.is_empty() && seg.seg_type == SEG_TYPE_AI_HOST {
-                blockers.push(format!("段「{}」台词「{}」未填写，AI 生成会缺台词", seg.title, cf.label));
+                blockers.push(format!(
+                    "段「{}」台词「{}」未填写，AI 生成会缺台词",
+                    seg.title, cf.label
+                ));
             }
             copies_json.push(value!({
                 "key": cf.key.clone(),
                 "label": cf.label.clone(),
+                // 对话段说话人角色（v5）：前端可展示「朋友：」「主角：」前缀
+                "role": cf.role.clone(),
                 "char_budget": cf.char_budget,
                 "value": text,
                 "chars": chars,
@@ -1214,7 +1336,10 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         blockers.push(m.clone());
     }
     if !is_ready {
-        blockers.insert(0, "素材未齐：可继续采集，分镜台 AI 段生成会被拒绝".to_string());
+        blockers.insert(
+            0,
+            "素材未齐：可继续采集，分镜台 AI 段生成会被拒绝".to_string(),
+        );
     }
 
     Ok(value!({
@@ -1330,14 +1455,13 @@ async fn segment_generate(param: &RequestParameter) -> Result<Value> {
             .map(|s| s.key.clone())
             .collect(),
     };
-    let (started, skipped) = crate::service::adgen::spawn_segment_generation(&id, &keys)
-        .map_err(|e| error!("{}", e))?;
+    let (started, skipped) =
+        crate::service::adgen::spawn_segment_generation(&id, &keys).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "started": started,
         "skipped": skipped.iter().map(|(k, r)| value!({"key": k, "reason": r})).collect::<Vec<Value>>(),
     }))
 }
-
 
 // ===== M3：成片渲染与验收 =====
 
@@ -1408,8 +1532,8 @@ async fn review_submit(param: &RequestParameter) -> Result<Value> {
     let remark = param.value.get_def_string("remark", "");
     let review = adrender::submit_review(&project_id, &run_id, &decision, &reviewer, &remark)
         .map_err(|e| error!("{}", e))?;
-    let project = ad_store::with_ad_store(|s| s.get_project(&project_id))
-        .map_err(|e| error!("{}", e))?;
+    let project =
+        ad_store::with_ad_store(|s| s.get_project(&project_id)).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "review": jv(&review),
         "project": jv(&project),

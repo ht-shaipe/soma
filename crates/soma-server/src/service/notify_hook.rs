@@ -13,7 +13,11 @@ pub fn fire_adwork_event(title: String, body: String, url: Option<String>) {
     let conf = crate::config::Config::get();
     let channels = conf.app.notify.adwork_channels;
     if channels.is_empty() {
-        log::info!("adwork 通知（未配置 [notify].adwork_channels，仅记录）: {} | {}", title, body);
+        log::info!(
+            "adwork 通知（未配置 [notify].adwork_channels，仅记录）: {} | {}",
+            title,
+            body
+        );
         return;
     }
     let msg = NotifyMessage {

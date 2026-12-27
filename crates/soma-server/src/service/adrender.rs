@@ -9,18 +9,17 @@
 use soma_core::error::SomaError;
 use soma_core::render::{
     build_cues_from_copy, AdRender, AdReview, QcReport, RenderPlan, SegmentAudioPlan,
-    SegmentRenderPlan, AUDIO_SOURCE_NONE, AUDIO_SOURCE_TTS, AUDIO_SOURCE_VIDEO,
-    RENDER_STAGE_AUDIO, RENDER_STAGE_DONE, RENDER_STAGE_MUX, RENDER_STAGE_PREPARE,
-    RENDER_STAGE_QC, RENDER_STAGE_VIDEO, RENDER_STATUS_FAILED, RENDER_STATUS_RENDERING,
-    RENDER_STATUS_SUCCESS, REVIEW_DECISION_ACCEPT,
-    REVIEW_DECISION_REJECT,
+    SegmentRenderPlan, SegmentTtsLine, SubtitleCue, AUDIO_SOURCE_NONE, AUDIO_SOURCE_TTS,
+    AUDIO_SOURCE_VIDEO, RENDER_STAGE_AUDIO, RENDER_STAGE_DONE, RENDER_STAGE_MUX,
+    RENDER_STAGE_PREPARE, RENDER_STAGE_QC, RENDER_STAGE_VIDEO, RENDER_STATUS_FAILED,
+    RENDER_STATUS_RENDERING, RENDER_STATUS_SUCCESS, REVIEW_DECISION_ACCEPT, REVIEW_DECISION_REJECT,
 };
 use soma_core::workorder::{
     count_copy_chars, AdProject, ProjectMaterial, ScriptTemplate, SEG_STATUS_READY,
     SEG_TYPE_AI_HOST, STATUS_ACCEPTED, STATUS_DONE, STATUS_FAILED, STATUS_RENDERING,
     STATUS_STORYBOARDING, VALIDATION_REJECT, VALIDATION_WARN,
 };
-use soma_core::{utils, models};
+use soma_core::{models, utils};
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -228,7 +227,11 @@ fn build_plan(
 
         for cf in &seg.copy_fields {
             if let Some(budget) = cf.char_budget {
-                let text = project.copy_values.get(&cf.key).cloned().unwrap_or_default();
+                let text = project
+                    .copy_values
+                    .get(&cf.key)
+                    .cloned()
+                    .unwrap_or_default();
                 let chars = count_copy_chars(&text);
                 if chars as f64 > budget as f64 * COPY_HARD_LIMIT {
                     blockers.push(format!(
@@ -265,14 +268,30 @@ fn build_plan(
             SegmentAudioPlan {
                 source: AUDIO_SOURCE_VIDEO.to_string(),
                 tts_text: None,
+                tts_lines: Vec::new(),
                 tts_path: None,
                 delay_ms: 0,
                 volume: 1.0,
             }
         } else if seg.tts_copy_key.is_some() && !copy_text.is_empty() {
+            // 对话段（借鉴丸美样片 2026-12-27）：逐句台词带各自音色，非空时走
+            // 逐句合成+拼接；独白段 tts_lines 为空，回退单句合成（兼容旧模板）
+            let tts_lines: Vec<SegmentTtsLine> = seg
+                .copy_fields
+                .iter()
+                .filter_map(|cf| {
+                    project
+                        .copy_values
+                        .get(&cf.key)
+                        .map(|v| v.trim())
+                        .filter(|v| !v.is_empty())
+                        .map(|v| SegmentTtsLine::new(v, cf.voice.clone()))
+                })
+                .collect();
             SegmentAudioPlan {
                 source: AUDIO_SOURCE_TTS.to_string(),
                 tts_text: Some(copy_text.clone()),
+                tts_lines,
                 tts_path: None,
                 delay_ms: 200,
                 volume: 1.0,
@@ -281,10 +300,39 @@ fn build_plan(
             SegmentAudioPlan {
                 source: AUDIO_SOURCE_VIDEO.to_string(),
                 tts_text: None,
+                tts_lines: Vec::new(),
                 tts_path: None,
                 delay_ms: 0,
                 volume: 1.0,
             }
+        };
+
+        // 段首花字标题（顶部叠加，不参与字幕重叠 QC）：渲染事实占位后生成时间窗
+        let title_overlays: Vec<SubtitleCue> = match &seg.title_overlay {
+            Some(ov) => {
+                let mut text = ov.text.clone();
+                for (k, v) in &project.fact_values {
+                    text = text.replace(&format!("{{{}}}", k), v);
+                }
+                if let Ok(re) = regex::Regex::new(r"\{[a-zA-Z0-9_]+\}") {
+                    text = re.replace_all(&text, "").to_string();
+                }
+                let text = text.trim().to_string();
+                if text.is_empty() {
+                    Vec::new()
+                } else {
+                    let start = (offset + 0.2).min(offset + target * 0.5);
+                    let end = (start + ov.duration_secs.max(1.0)).min(offset + target - 0.2);
+                    vec![SubtitleCue {
+                        text,
+                        start_secs: start,
+                        end_secs: end,
+                        png_path: None,
+                        style: Some(ov.style.clone()),
+                    }]
+                }
+            }
+            None => Vec::new(),
         };
 
         plans.push(SegmentRenderPlan {
@@ -298,6 +346,7 @@ fn build_plan(
             speed,
             audio,
             subtitles,
+            title_overlays,
             endcard_png: None,
             fade_in_secs: 0.2,
             fade_out_secs: 0.25,
@@ -367,8 +416,14 @@ pub fn precheck(project_id: &str) -> Result<RenderPrecheck, String> {
         .max(0);
     let cost_estimate = unit * ai_count as i64;
 
-    let blockers: Vec<String> = blockers.iter().map(|b| soma_core::render::one_line(b)).collect();
-    let warnings: Vec<String> = warnings.iter().map(|w| soma_core::render::one_line(w)).collect();
+    let blockers: Vec<String> = blockers
+        .iter()
+        .map(|b| soma_core::render::one_line(b))
+        .collect();
+    let warnings: Vec<String> = warnings
+        .iter()
+        .map(|w| soma_core::render::one_line(w))
+        .collect();
     Ok(RenderPrecheck {
         can_start: blockers.is_empty(),
         blockers,
@@ -450,12 +505,10 @@ fn update_render(run_id: &str, stage: &str, progress: u32) {
 
 fn fail_render(run_id: &str, reason: &str) {
     let reason = soma_core::render::one_line(reason);
-    let project_id = ad_store::with_ad_store(|s| {
-        Ok(s.get_render(run_id)?.map(|r| r.project_id))
-    })
-    .ok()
-    .flatten()
-    .unwrap_or_default();
+    let project_id = ad_store::with_ad_store(|s| Ok(s.get_render(run_id)?.map(|r| r.project_id)))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
 
     if let Err(e) = ad_store::with_ad_store(|s| {
         if let Some(mut r) = s.get_render(run_id)? {
@@ -518,10 +571,57 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
 
     update_render(run_id, RENDER_STAGE_PREPARE, 2);
 
-    // TTS 旁白（源=tts 的段）
+    // TTS 旁白（源=tts 的段）：对话段逐句按音色合成后拼接，独白段单句合成
     let mut plan = plan;
     for idx in 0..plan.segments.len() {
         if plan.segments[idx].audio.source != AUDIO_SOURCE_TTS {
+            continue;
+        }
+        let key = plan.segments[idx].segment_key.clone();
+        let title = plan.segments[idx].title.clone();
+        let lines = plan.segments[idx].audio.tts_lines.clone();
+        if !lines.is_empty() {
+            // 对话段：逐句合成（各自音色）→ 句间 0.3s 停顿拼接（借鉴丸美样片）
+            let mut line_paths: Vec<String> = Vec::new();
+            for (li, line) in lines.iter().enumerate() {
+                if line.text.trim().is_empty() {
+                    continue;
+                }
+                let out = audio_dir
+                    .join(format!("{}.tts.{}.mp3", key, li))
+                    .to_string_lossy()
+                    .to_string();
+                let voice = line
+                    .voice
+                    .clone()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or_else(tts_voice);
+                match synthesize_tts(&line.text, &voice, &out) {
+                    Ok(_) => line_paths.push(out),
+                    Err(e) => {
+                        fail_render(
+                            run_id,
+                            &format!("段「{}」第 {} 句台词合成失败：{}", title, li + 1, e),
+                        );
+                        return Ok(());
+                    }
+                }
+            }
+            if line_paths.is_empty() {
+                plan.segments[idx].audio.source = AUDIO_SOURCE_NONE.to_string();
+                continue;
+            }
+            let merged = audio_dir
+                .join(format!("{}.tts.mp3", key))
+                .to_string_lossy()
+                .to_string();
+            match soma_video::adrender::concat_tts_lines(&ff, &line_paths, &merged) {
+                Ok(_) => plan.segments[idx].audio.tts_path = Some(merged),
+                Err(e) => {
+                    fail_render(run_id, &format!("段「{}」对话音频拼接失败：{}", title, e));
+                    return Ok(());
+                }
+            }
             continue;
         }
         let text = plan.segments[idx]
@@ -537,7 +637,7 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             .join(format!("{}.tts.mp3", plan.segments[idx].segment_key))
             .to_string_lossy()
             .to_string();
-        match synthesize_tts(&text, &out) {
+        match synthesize_tts(&text, &tts_voice(), &out) {
             Ok(_) => plan.segments[idx].audio.tts_path = Some(out),
             Err(e) => {
                 fail_render(
@@ -565,10 +665,7 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             plan.fps,
             &out,
         ) {
-            fail_render(
-                run_id,
-                &format!("段「{}」画面规整失败：{}", seg.title, e),
-            );
+            fail_render(run_id, &format!("段「{}」画面规整失败：{}", seg.title, e));
             return Ok(());
         }
         let p = 8 + (i as u32 + 1) * 30 / plan.segments.len().max(1) as u32;
@@ -596,16 +693,18 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             .join(format!("{}.mp4", seg.segment_key))
             .to_string_lossy()
             .to_string();
-        // 段内字幕时间窗 = 全局时间 - 段偏移
+        // 段内字幕时间窗 = 全局时间 - 段偏移；花字并入同一次叠加（位置由样式区分）
         let offset = offsets[idx];
         let seg_cues: Vec<soma_core::render::SubtitleCue> = seg
             .subtitles
             .iter()
+            .chain(seg.title_overlays.iter())
             .map(|c| soma_core::render::SubtitleCue {
                 text: c.text.clone(),
                 start_secs: (c.start_secs - offset).max(0.0),
                 end_secs: (c.end_secs - offset).max(0.0),
                 png_path: c.png_path.clone(),
+                style: c.style.clone(),
             })
             .collect();
         let out = stage_a_dir
@@ -649,12 +748,7 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             .join(format!("{}.wav", seg.segment_key))
             .to_string_lossy()
             .to_string();
-        if let Err(e) = soma_video::adrender::extract_segment_audio(
-            &ff,
-            seg,
-            offsets[idx],
-            &out,
-        ) {
+        if let Err(e) = soma_video::adrender::extract_segment_audio(&ff, seg, offsets[idx], &out) {
             fail_render(run_id, &format!("段「{}」音频处理失败：{}", seg.title, e));
             return Ok(());
         }
@@ -663,10 +757,7 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
         update_render(run_id, RENDER_STAGE_AUDIO, p);
     }
 
-    let mixed = audio_dir
-        .join("mix.wav")
-        .to_string_lossy()
-        .to_string();
+    let mixed = audio_dir.join("mix.wav").to_string_lossy().to_string();
     if let Err(e) = soma_video::adrender::mix_audio(
         &ff,
         &seg_audios,
@@ -741,18 +832,18 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
     Ok(())
 }
 
-/// 旁白 TTS：edge-tts，音色取配置（默认晓晓）
-fn synthesize_tts(text: &str, output: &str) -> Result<(), SomaError> {
+/// 旁白 TTS：edge-tts 为主，音色可按台词覆盖（对话段逐句换音色）
+fn synthesize_tts(text: &str, voice: &str, output: &str) -> Result<(), SomaError> {
     let conf = crate::config::Config::get();
     let tts = soma_tts::edge_tts::EdgeTts::new(conf.app.get_edge_tts_timeout());
-    let voice = tts_voice();
+    let voice = if voice.trim().is_empty() {
+        tts_voice()
+    } else {
+        voice.to_string()
+    };
     let path = PathBuf::from(output);
     let result = bridge(soma_tts::provider::SomaTtsProvider::synthesize(
-        &tts,
-        text,
-        &voice,
-        1.0,
-        &path,
+        &tts, text, &voice, 1.0, &path,
     ))??;
     // 部分引擎返回临时文件路径，统一搬到目标路径
     if result.audio_file != output && Path::new(&result.audio_file).exists() {
@@ -764,12 +855,17 @@ fn synthesize_tts(text: &str, output: &str) -> Result<(), SomaError> {
     Ok(())
 }
 
-/// 逐条字幕渲染 PNG（Pillow 脚本）。返回成功条数；无字幕返回 0。
+/// 逐条字幕/花字渲染 PNG（Pillow 脚本）。返回成功条数；无字幕且无花字返回 0。
+///
+/// 花字（title_* 样式）与普通字幕走同一脚本、同一 spec，样式由 item.style
+/// 透传给 Python 侧选择配色/底色块变体。
 fn render_subtitle_pngs(plan: &mut RenderPlan, subs_dir: &Path) -> Result<usize, String> {
     struct Item {
         seg_idx: usize,
         cue_idx: usize,
+        is_title: bool,
         text: String,
+        style: String,
         out: String,
     }
     let mut items: Vec<Item> = Vec::new();
@@ -789,7 +885,27 @@ fn render_subtitle_pngs(plan: &mut RenderPlan, subs_dir: &Path) -> Result<usize,
             items.push(Item {
                 seg_idx: si,
                 cue_idx: ci,
+                is_title: false,
                 text: cue.text.clone(),
+                style: cue.style.clone().unwrap_or_else(|| "normal".to_string()),
+                out,
+            });
+        }
+        // 花字标题：每段一张（title_overlays[0]）
+        for (ci, cue) in seg.title_overlays.iter().enumerate() {
+            let out = subs_dir
+                .join(format!("title_{}_{}.png", seg.segment_key, ci))
+                .to_string_lossy()
+                .to_string();
+            items.push(Item {
+                seg_idx: si,
+                cue_idx: ci,
+                is_title: true,
+                text: cue.text.clone(),
+                style: cue
+                    .style
+                    .clone()
+                    .unwrap_or_else(|| "title_yellow".to_string()),
                 out,
             });
         }
@@ -803,6 +919,7 @@ fn render_subtitle_pngs(plan: &mut RenderPlan, subs_dir: &Path) -> Result<usize,
         "items": items.iter().map(|it| serde_json::json!({
             "text": it.text,
             "out": it.out,
+            "style": it.style,
             "canvas_width": plan.width,
             "max_chars": max_chars,
             "font_size": font_size,
@@ -833,7 +950,12 @@ fn render_subtitle_pngs(plan: &mut RenderPlan, subs_dir: &Path) -> Result<usize,
     let mut count = 0usize;
     for it in &items {
         if Path::new(&it.out).exists() {
-            plan.segments[it.seg_idx].subtitles[it.cue_idx].png_path = Some(it.out.clone());
+            let cue = if it.is_title {
+                &mut plan.segments[it.seg_idx].title_overlays[it.cue_idx]
+            } else {
+                &mut plan.segments[it.seg_idx].subtitles[it.cue_idx]
+            };
+            cue.png_path = Some(it.out.clone());
             count += 1;
         }
     }
@@ -856,8 +978,7 @@ fn run_qc(
         match soma_core::workorder::probe_media(&clip.to_string_lossy()) {
             Ok(p) => {
                 let actual = p.duration_secs.unwrap_or(0.0);
-                let passed =
-                    (actual - seg.target_duration_secs).abs() <= tol + 0.05;
+                let passed = (actual - seg.target_duration_secs).abs() <= tol + 0.05;
                 qc.push(
                     Some(&seg.segment_key),
                     "分段时长",
@@ -890,9 +1011,8 @@ fn run_qc(
         Ok(p) => {
             let portrait = plan.height > plan.width;
             let actual_portrait = p.height > p.width;
-            let canvas_ok = portrait == actual_portrait
-                && p.width == plan.width
-                && p.height == plan.height;
+            let canvas_ok =
+                portrait == actual_portrait && p.width == plan.width && p.height == plan.height;
             qc.push(
                 None,
                 "画幅/分辨率",
@@ -1014,9 +1134,7 @@ fn run_qc(
         }
     }
     let total = plan.total_duration_secs();
-    let out_of_range = windows
-        .iter()
-        .any(|(_, end, _)| *end > total + 0.5);
+    let out_of_range = windows.iter().any(|(_, end, _)| *end > total + 0.5);
     match overlap {
         Some((title, delta)) => qc.push(
             None,
@@ -1089,19 +1207,24 @@ pub fn submit_review(
         ad_store::with_ad_store(|s| s.update_project(&project))?;
         fire_adwork_event(
             "广告成片已验收".to_string(),
-            format!("工作单 {} 已由 {} 验收通过（第 {} 轮）", project.name, reviewer, round),
+            format!(
+                "工作单 {} 已由 {} 验收通过（第 {} 轮）",
+                project.name, reviewer, round
+            ),
             Some(format!("/adwork?project_id={}", project_id)),
         );
     } else {
         project.status = STATUS_STORYBOARDING.to_string();
         project.accept_rounds = round;
-        project.feedbacks.push(soma_core::workorder::ProjectFeedback {
-            scope: "video".to_string(),
-            remark: review.remark.clone(),
-            run_id: Some(run_id.to_string()),
-            created_at: now(),
-            resolved: false,
-        });
+        project
+            .feedbacks
+            .push(soma_core::workorder::ProjectFeedback {
+                scope: "video".to_string(),
+                remark: review.remark.clone(),
+                run_id: Some(run_id.to_string()),
+                created_at: now(),
+                resolved: false,
+            });
         ad_store::with_ad_store(|s| s.update_project(&project))?;
         let warn = if round >= 3 {
             "（该项目已连续打回 3 轮，建议评估模板提示词/时长预算）".to_string()

@@ -118,11 +118,20 @@ impl AdStore {
     /// - 已存在且版本不同（用户改过）：跳过，不覆盖用户改动
     fn seed_builtin_templates(&self) -> Result<(), String> {
         let t1 = soma_core::workorder::t1_product_ad_seed();
+        let t7 = soma_core::workorder::t7_store_traffic_seed();
+        self.seed_template(&t1, Some("1.0.0"))?;
+        // T7 新增模板：只做首次插入，已存在（含用户改动）一律跳过
+        self.seed_template(&t7, None)?;
+        Ok(())
+    }
+
+    /// 通用模板播种：首次插入；`upgrade_from` 给出旧版本号时随代码升级（不覆盖用户改动版）
+    fn seed_template(&self, t: &ScriptTemplate, upgrade_from: Option<&str>) -> Result<(), String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let existing: Option<String> = conn
             .query_row(
                 "SELECT data FROM ad_templates WHERE id = ?1",
-                rusqlite::params![t1.id],
+                rusqlite::params![t.id],
                 |row| row.get::<_, String>(0),
             )
             .map(Some)
@@ -132,13 +141,13 @@ impl AdStore {
             })?;
         match existing {
             None => {
-                let data = serde_json::to_string(&t1).map_err(|e| e.to_string())?;
+                let data = serde_json::to_string(t).map_err(|e| e.to_string())?;
                 conn.execute(
                     "INSERT INTO ad_templates (id, data, updated_at) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![t1.id, data, now_iso()],
+                    rusqlite::params![t.id, data, now_iso()],
                 )
                 .map_err(|e| e.to_string())?;
-                log::info!("内置模板 {} 已播种", t1.id);
+                log::info!("内置模板 {} 已播种", t.id);
             }
             Some(data) => {
                 let version = serde_json::from_str::<serde_json::Value>(&data)
@@ -148,18 +157,16 @@ impl AdStore {
                             .and_then(|x| x.as_str())
                             .map(|s| s.to_string())
                     });
-                if version.as_deref() == Some("1.0.0") {
-                    let new_data = serde_json::to_string(&t1).map_err(|e| e.to_string())?;
-                    conn.execute(
-                        "UPDATE ad_templates SET data = ?1, updated_at = ?2 WHERE id = ?3",
-                        rusqlite::params![new_data, now_iso(), t1.id],
-                    )
-                    .map_err(|e| e.to_string())?;
-                    log::info!(
-                        "内置模板 {} 从 1.0.0 升级到 {}（音轨规则 §8-1）",
-                        t1.id,
-                        t1.version
-                    );
+                if let Some(old) = upgrade_from {
+                    if version.as_deref() == Some(old) {
+                        let new_data = serde_json::to_string(t).map_err(|e| e.to_string())?;
+                        conn.execute(
+                            "UPDATE ad_templates SET data = ?1, updated_at = ?2 WHERE id = ?3",
+                            rusqlite::params![new_data, now_iso(), t.id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        log::info!("内置模板 {} 从 {} 升级到 {}", t.id, old, t.version);
+                    }
                 }
             }
         }
@@ -292,7 +299,10 @@ impl AdStore {
                 .map_err(|e| e.to_string())?;
             }
             let n = conn
-                .execute("DELETE FROM ad_projects WHERE id = ?1", rusqlite::params![id])
+                .execute(
+                    "DELETE FROM ad_projects WHERE id = ?1",
+                    rusqlite::params![id],
+                )
                 .map_err(|e| e.to_string())?;
             Ok(n > 0)
         })
@@ -300,7 +310,10 @@ impl AdStore {
 
     // ===== 素材 =====
 
-    pub fn insert_material(&self, mut material: ProjectMaterial) -> Result<ProjectMaterial, String> {
+    pub fn insert_material(
+        &self,
+        mut material: ProjectMaterial,
+    ) -> Result<ProjectMaterial, String> {
         material.created_at = now_iso();
         let data = serde_json::to_string(&material).map_err(|e| e.to_string())?;
         self.with_conn(|conn| {
@@ -353,8 +366,11 @@ impl AdStore {
         let material = self.get_material(id)?;
         if material.is_some() {
             self.with_conn(|conn| {
-                conn.execute("DELETE FROM ad_materials WHERE id = ?1", rusqlite::params![id])
-                    .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "DELETE FROM ad_materials WHERE id = ?1",
+                    rusqlite::params![id],
+                )
+                .map_err(|e| e.to_string())?;
                 Ok(())
             })?;
         }
@@ -375,7 +391,11 @@ impl AdStore {
 
     // ===== 分镜段（M2：AI 段生成 / 实拍段绑定） =====
 
-    pub fn get_segment(&self, project_id: &str, segment_key: &str) -> Result<Option<AdSegment>, String> {
+    pub fn get_segment(
+        &self,
+        project_id: &str,
+        segment_key: &str,
+    ) -> Result<Option<AdSegment>, String> {
         self.with_conn(|conn| {
             let data: Option<String> = conn
                 .query_row(
@@ -485,7 +505,9 @@ impl AdStore {
     pub fn list_renders(&self, project_id: &str) -> Result<Vec<AdRender>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn
-                .prepare("SELECT data FROM ad_renders WHERE project_id = ?1 ORDER BY created_at DESC")
+                .prepare(
+                    "SELECT data FROM ad_renders WHERE project_id = ?1 ORDER BY created_at DESC",
+                )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
@@ -532,10 +554,15 @@ impl AdStore {
     }
 
     /// 工作单的验收记录（新 → 旧）
-    pub fn list_reviews(&self, project_id: &str) -> Result<Vec<soma_core::render::AdReview>, String> {
+    pub fn list_reviews(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<soma_core::render::AdReview>, String> {
         self.with_conn(|conn| {
             let mut stmt = conn
-                .prepare("SELECT data FROM ad_reviews WHERE project_id = ?1 ORDER BY created_at DESC")
+                .prepare(
+                    "SELECT data FROM ad_reviews WHERE project_id = ?1 ORDER BY created_at DESC",
+                )
                 .map_err(|e| e.to_string())?;
             let rows = stmt
                 .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
@@ -578,8 +605,7 @@ pub fn recompute_and_save_project_status(project_id: &str) -> Result<AdProject, 
         .ok_or_else(|| format!("工作单 {} 不存在", project_id))?;
     let template = effective_template(&project)?;
     let materials = with_ad_store(|s| s.list_materials(project_id))?;
-    let (is_ready, _) =
-        soma_core::workorder::check_readiness(&template, &project, &materials);
+    let (is_ready, _) = soma_core::workorder::check_readiness(&template, &project, &materials);
     let mut p = project;
     let old_status = p.status.clone();
     p.status = soma_core::workorder::recompute_status(&p.status, is_ready);

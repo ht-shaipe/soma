@@ -218,6 +218,9 @@ pub fn concat_track(ff: &Ffmpeg, clips: &[String], output: &str) -> Result<(), S
 ///
 /// PNG 输入必须限时（`-loop 1 -t 窗口时长`），否则会无限读帧导致挂死。
 /// 无字幕时直接 stream copy，不重编码。
+///
+/// 位置按样式区分（借鉴抖音原生花字包装，2026-12-27）：`title_*` 花字贴画面
+/// 上部（约 7% 高度处），普通字幕贴底部（竖屏 12% / 横屏 8% 边距）。
 pub fn overlay_subtitles(
     ff: &Ffmpeg,
     input: &str,
@@ -240,12 +243,13 @@ pub fn overlay_subtitles(
         return run(ff, &args);
     }
 
-    // 字幕底边距：竖屏给 12%，横屏给 8%
+    // 字幕底边距：竖屏给 12%，横屏给 8%；花字顶边距约 7%
     let margin = if height > width {
         (height as f64 * 0.12) as u32
     } else {
         (height as f64 * 0.08) as u32
     };
+    let top_margin = (height as f64 * 0.07) as u32;
 
     let mut args: Vec<String> = vec!["-y".into(), "-i".into(), input.into()];
     let mut filter = String::new();
@@ -267,11 +271,16 @@ pub fn overlay_subtitles(
             layer = layer,
             w = width
         ));
+        let y_expr = if cue.is_title() {
+            format!("y={top_margin}")
+        } else {
+            format!("y=H-h-{margin}")
+        };
         filter.push_str(&format!(
-            "[{last}][o{layer}]overlay=x=(W-w)/2:y=H-h-{margin}:enable='between(t,{start:.3},{end:.3})'[{out}];",
+            "[{last}][o{layer}]overlay=x=(W-w)/2:{y_expr}:enable='between(t,{start:.3},{end:.3})'[{out}];",
             last = last,
             layer = layer,
-            margin = margin,
+            y_expr = y_expr,
             start = cue.start_secs,
             end = cue.end_secs,
             out = out_label
@@ -319,9 +328,10 @@ pub fn extract_segment_audio(
     }
 
     let (input, speed) = if seg.audio.source == AUDIO_SOURCE_TTS {
-        let path = seg.audio.tts_path.clone().ok_or_else(|| {
-            SomaError::Ffmpeg(format!("段 {} 缺少 TTS 产物", seg.segment_key))
-        })?;
+        let path =
+            seg.audio.tts_path.clone().ok_or_else(|| {
+                SomaError::Ffmpeg(format!("段 {} 缺少 TTS 产物", seg.segment_key))
+            })?;
         (path, 1.0)
     } else {
         (seg.video_path.clone(), seg.speed)
@@ -376,6 +386,68 @@ fn render_silence(ff: &Ffmpeg, duration: f64, output: &str) -> Result<(), SomaEr
         "pcm_s16le".into(),
         output.into(),
     ];
+    run(ff, &args)
+}
+
+/// 对话段：把逐句 TTS 音频拼接为单文件（句间留 0.3s 换人停顿）
+///
+/// 输出统一转 48k 立体声 wav（pcm_s16le），后续 extract_segment_audio 的
+/// loudnorm / aresample 对容器格式不敏感。不用 concat demuxer 直拼 mp3：
+/// 不同音色的 mp3 编码参数可能不一致，重编码一次换取确定性。
+pub fn concat_tts_lines(ff: &Ffmpeg, inputs: &[String], output: &str) -> Result<(), SomaError> {
+    if inputs.is_empty() {
+        return Err(SomaError::Ffmpeg("没有可拼接的 TTS 台词".into()));
+    }
+    ensure_parent(output)?;
+    if inputs.len() == 1 {
+        let args: Vec<String> = vec![
+            "-y".into(),
+            "-i".into(),
+            inputs[0].clone(),
+            "-vn".into(),
+            "-af".into(),
+            "aresample=48000".into(),
+            "-ac".into(),
+            "2".into(),
+            "-ar".into(),
+            "48000".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            output.into(),
+        ];
+        return run(ff, &args);
+    }
+
+    let mut args: Vec<String> = vec!["-y".into()];
+    for input in inputs {
+        args.push("-i".into());
+        args.push(input.clone());
+    }
+    let mut filter = String::new();
+    let mut labels: Vec<String> = Vec::new();
+    for (i, _) in inputs.iter().enumerate() {
+        let last_line = i + 1 == inputs.len();
+        // 句间补 0.3s 静音，模拟换人停顿（样片节奏实测）
+        let pad = if last_line { "" } else { "apad=pad_dur=0.3," };
+        filter.push_str(&format!("[{i}:a]{pad}aresample=48000[a{i}];"));
+        labels.push(format!("[a{i}]"));
+    }
+    filter.push_str(&format!(
+        "{}concat=n={}:v=0:a=1[out]",
+        labels.join(""),
+        inputs.len()
+    ));
+    args.push("-filter_complex".into());
+    args.push(filter);
+    args.push("-map".into());
+    args.push("[out]".into());
+    args.push("-ac".into());
+    args.push("2".into());
+    args.push("-ar".into());
+    args.push("48000".into());
+    args.push("-c:a".into());
+    args.push("pcm_s16le".into());
+    args.push(output.into());
     run(ff, &args)
 }
 
@@ -487,7 +559,16 @@ pub fn mux(ff: &Ffmpeg, video: &str, audio: &str, output: &str) -> Result<(), So
 /// 用 volumedetect 读取平均音量（dBFS），失败返回 None
 pub fn mean_volume_db(ff: &Ffmpeg, path: &str) -> Option<f64> {
     let output = std::process::Command::new(&ff.path)
-        .args(["-hide_banner", "-i", path, "-af", "volumedetect", "-f", "null", "-"])
+        .args([
+            "-hide_banner",
+            "-i",
+            path,
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
         .output()
         .ok()?;
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -543,7 +624,16 @@ pub fn speech_mean_volume_db(ff: &Ffmpeg, path: &str) -> Option<f64> {
 /// 用 volumedetect 读取峰值音量（dBFS），失败返回 None
 pub fn max_volume_db(ff: &Ffmpeg, path: &str) -> Option<f64> {
     let output = std::process::Command::new(&ff.path)
-        .args(["-hide_banner", "-i", path, "-af", "volumedetect", "-f", "null", "-"])
+        .args([
+            "-hide_banner",
+            "-i",
+            path,
+            "-af",
+            "volumedetect",
+            "-f",
+            "null",
+            "-",
+        ])
         .output()
         .ok()?;
     let stderr = String::from_utf8_lossy(&output.stderr);

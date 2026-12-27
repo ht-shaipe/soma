@@ -1,6 +1,6 @@
-pub mod compose;
 /// 广告成片三段式合成（Stage A 视频轨 / Stage B 混音 / Stage C 封装）
 pub mod adrender;
+pub mod compose;
 pub mod effects;
 /// soma-video 视频处理 crate
 ///

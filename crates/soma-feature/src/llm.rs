@@ -311,6 +311,27 @@ pub async fn generate_ad_copies(
     forbidden_note: &str,
     conf: &AppConfig,
 ) -> Result<String, SomaError> {
+    generate_ad_copies_with_context(
+        provider,
+        facts_json,
+        segments_json,
+        forbidden_note,
+        "",
+        conf,
+    )
+    .await
+}
+
+/// 带联动上下文的版本：单段重写时传入其他段落当前台词，
+/// 让 LLM 保持整条片叙事连贯（不重复、口吻一致）；整单生成传空即可（本来就看得到全部段）
+pub async fn generate_ad_copies_with_context(
+    provider: &str,
+    facts_json: &str,
+    segments_json: &str,
+    forbidden_note: &str,
+    context_note: &str,
+    conf: &AppConfig,
+) -> Result<String, SomaError> {
     let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
     let llm = create_llm(provider, llm_provider, conf, &api_key);
 
@@ -320,13 +341,26 @@ pub async fn generate_ad_copies(
          1. 只输出一个 JSON 对象，格式：{{\"segments\":[{{\"key\":\"分段key\",\"copy\":\"文案\"}}]}}，不要代码围栏、不要任何解释\n\
          2. 每段 copy 的字数（含标点）不得超过该段给出的 char_budget，宁可短不可超\n\
          3. 口语化、有钩子，符合分段 label 的定位，像真人主播说的话\n\
-         4. 只能使用给定事实字段中的信息，严禁编造价格、功效、医疗断言、资质、销量{}\n\
-         5. 全部使用中文",
+         4. 只能使用给定事实字段中的信息，严禁编造价格、功效、医疗断言、资质、销量\n\
+         5. 若分段给出 perspective（叙事视角），必须严格遵守该视角的说话人与口吻，不得串视角；\
+            给出 role（说话人角色）时，文案要符合该角色的身份，对话段相邻两句要能自然衔接成一段对话\n\
+         6. 行动号召类文案使用软性合规表达（如「到店了解」「试试看」「来咨询」「私信了解」），\
+            禁用「买」「下单」「抢购」「限时」「立减」等硬广词，不得承诺效果\n\
+         7. 全部使用中文{}",
         forbidden_note
     );
     let user_msg = format!(
-        "事实字段：{}\n分段与字数预算：{}",
-        facts_json, segments_json
+        "事实字段：{}\n分段与字数预算：{}{}",
+        facts_json,
+        segments_json,
+        if context_note.trim().is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\n\n其他段落当前台词（保持叙事连贯，不要与它们重复）：\n{}",
+                context_note
+            )
+        }
     );
 
     let body = serde_json::json!({

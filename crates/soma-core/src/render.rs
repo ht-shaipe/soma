@@ -50,6 +50,44 @@ pub struct SubtitleCue {
     /// 渲染好的 PNG 路径（M3 由字幕渲染器生成；缺失时 QC 记警告）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub png_path: Option<String>,
+    /// 样式：normal（底部白字黑描边，默认）| title_yellow | title_sticker（顶部花字）
+    ///
+    /// 位置由样式决定：花字叠加在画面上部（借鉴抖音原生花字包装），普通字幕在底部。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<String>,
+}
+
+impl SubtitleCue {
+    /// 是否为顶部花字样式
+    pub fn is_title(&self) -> bool {
+        self.style
+            .as_deref()
+            .map(|s| s.starts_with("title_"))
+            .unwrap_or(false)
+    }
+}
+
+/// 对话段单句 TTS 台词（多角色多音色）
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct SegmentTtsLine {
+    /// 台词文本
+    pub text: String,
+    /// 音色（空 = 全局 ad_tts_voice）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    /// 逐句产物路径（渲染前生成，落盘 `audio/{segment_key}.tts.{i}.mp3`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl SegmentTtsLine {
+    pub fn new(text: impl Into<String>, voice: Option<String>) -> Self {
+        Self {
+            text: text.into(),
+            voice,
+            path: None,
+        }
+    }
 }
 
 impl SubtitleCue {
@@ -64,9 +102,12 @@ impl SubtitleCue {
 pub struct SegmentAudioPlan {
     /// video | tts | none
     pub source: String,
-    /// TTS 台词（source=tts 时必填）
+    /// TTS 台词（source=tts 时必填；对话段为各句拼接后的全文，供展示/兜底）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_text: Option<String>,
+    /// 对话段逐句台词（非空时逐句按各自音色合成后拼接，tts_text 仅作兜底）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tts_lines: Vec<SegmentTtsLine>,
     /// TTS 产物路径（渲染前生成，落盘 `audio/{segment_key}.tts.mp3`）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tts_path: Option<String>,
@@ -109,6 +150,9 @@ pub struct SegmentRenderPlan {
     /// 字幕时间窗（绝对时间，已叠加段偏移）
     #[serde(default)]
     pub subtitles: Vec<SubtitleCue>,
+    /// 段首花字标题（绝对时间；叠加在画面上部，不参与字幕重叠 QC）
+    #[serde(default)]
+    pub title_overlays: Vec<SubtitleCue>,
     /// 片尾卡 PNG（仅末段使用）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endcard_png: Option<String>,
@@ -382,7 +426,10 @@ pub fn split_copy_to_lines(text: &str, max_chars: usize) -> Vec<String> {
             continue;
         }
         current.push(ch);
-        let is_break = matches!(ch, '。' | '！' | '？' | '；' | '，' | ',' | '.' | '!' | '?' | ';' | '：' | ':');
+        let is_break = matches!(
+            ch,
+            '。' | '！' | '？' | '；' | '，' | ',' | '.' | '!' | '?' | ';' | '：' | ':'
+        );
         if (is_break && !current.trim().is_empty()) || current.chars().count() >= max_chars {
             lines.push(current.trim().to_string());
             current.clear();
@@ -420,6 +467,7 @@ pub fn build_cues_from_copy(
             start_secs: round2(t),
             end_secs: round2(t + dur),
             png_path: None,
+            style: None,
         });
         t += dur + gap;
     }
@@ -431,7 +479,11 @@ pub fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last_space = false;
     for ch in text.chars() {
-        let c = if ch == '\n' || ch == '\r' || ch == '\t' { ' ' } else { ch };
+        let c = if ch == '\n' || ch == '\r' || ch == '\t' {
+            ' '
+        } else {
+            ch
+        };
         if c == ' ' {
             if last_space {
                 continue;
@@ -482,11 +534,13 @@ mod tests {
                     audio: SegmentAudioPlan {
                         source: AUDIO_SOURCE_VIDEO.into(),
                         tts_text: None,
+                        tts_lines: vec![],
                         tts_path: None,
                         delay_ms: 0,
                         volume: 1.0,
                     },
                     subtitles: vec![],
+                    title_overlays: vec![],
                     endcard_png: None,
                     fade_in_secs: 0.2,
                     fade_out_secs: 0.2,
@@ -503,11 +557,13 @@ mod tests {
                     audio: SegmentAudioPlan {
                         source: AUDIO_SOURCE_NONE.into(),
                         tts_text: None,
+                        tts_lines: vec![],
                         tts_path: None,
                         delay_ms: 0,
                         volume: 1.0,
                     },
                     subtitles: vec![],
+                    title_overlays: vec![],
                     endcard_png: None,
                     fade_in_secs: 0.2,
                     fade_out_secs: 0.2,
@@ -557,7 +613,14 @@ mod tests {
         r.push(Some("a"), "分段时长", "8±1s", "8.1s", true, "");
         r.finalize();
         assert!(r.passed);
-        r.push(Some("b"), "分段音量", "-22~-12dBFS", "-30dBFS", false, "第 2 段旁白音量偏低");
+        r.push(
+            Some("b"),
+            "分段音量",
+            "-22~-12dBFS",
+            "-30dBFS",
+            false,
+            "第 2 段旁白音量偏低",
+        );
         r.finalize();
         assert!(!r.passed);
         assert!(r.failure_summary().contains("第 2 段"));

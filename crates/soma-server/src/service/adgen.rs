@@ -8,9 +8,9 @@
 //! - 实拍段（live/narration_over_live）不在此生成：素材由采集侧上传绑定，旁白走剪映文本朗读（M3）
 use base64::Engine;
 use soma_core::workorder::{
-    probe_media, render_prompt, AdSegment, AdProject, ProjectMaterial, ScriptTemplate, SEG_SOURCE_AI,
-    SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY, SEG_TYPE_AI_HOST,
-    SLOT_KIND_PHOTO, VALIDATION_REJECT,
+    probe_media, render_prompt, AdProject, AdSegment, ProjectMaterial, ScriptTemplate,
+    SEG_SOURCE_AI, SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
+    SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, VALIDATION_REJECT,
 };
 use soma_core::{error::SomaError, utils};
 use std::future::Future;
@@ -41,8 +41,7 @@ fn is_credit_insufficient(message: &str) -> bool {
 /// 段标红等待充值后重生成，不进入 failed 终态）；其余失败原样透传。
 fn humanize_ai_failure(message: &str) -> String {
     if is_credit_insufficient(message) {
-        "Vidu 积分不足，请充值后在分镜台重新生成该段（工作单保持待分镜，不会失败收场）"
-            .to_string()
+        "Vidu 积分不足，请充值后在分镜台重新生成该段（工作单保持待分镜，不会失败收场）".to_string()
     } else {
         message.to_string()
     }
@@ -73,7 +72,10 @@ pub fn spawn_segment_generation(
             .find(|s| s.key == *key)
             .ok_or_else(|| format!("段 {} 不在模板中", key))?;
         if seg.seg_type != SEG_TYPE_AI_HOST {
-            skipped.push((key.clone(), "实拍段无需 AI 生成，请上传素材绑定".to_string()));
+            skipped.push((
+                key.clone(),
+                "实拍段无需 AI 生成，请上传素材绑定".to_string(),
+            ));
             continue;
         }
         let existing = ad_store::with_ad_store(|s| s.get_segment(project_id, key))?;
@@ -88,7 +90,10 @@ pub fn spawn_segment_generation(
         }
         let now = chrono::Utc::now().to_rfc3339();
         let record = AdSegment {
-            id: existing.as_ref().map(|s| s.id.clone()).unwrap_or_else(utils::get_uuid),
+            id: existing
+                .as_ref()
+                .map(|s| s.id.clone())
+                .unwrap_or_else(utils::get_uuid),
             project_id: project_id.to_string(),
             segment_key: key.clone(),
             source: SEG_SOURCE_AI.to_string(),
@@ -200,8 +205,13 @@ fn generate_one(
         .map_err(|e| SomaError::VideoGen(e))?;
     let prompt = match existing.as_ref().and_then(|s| s.edited_prompt.clone()) {
         Some(p) if !p.trim().is_empty() => p,
-        _ => render_prompt(&template, segment_key, &project.fact_values, &project.copy_values)
-            .ok_or_else(|| SomaError::VideoGen(format!("段 {} 无提示词模板", segment_key)))?,
+        _ => render_prompt(
+            &template,
+            segment_key,
+            &project.fact_values,
+            &project.copy_values,
+        )
+        .ok_or_else(|| SomaError::VideoGen(format!("段 {} 无提示词模板", segment_key)))?,
     };
 
     // 台词快照：该段 copy_fields 对应的文案值拼接（M3 合成字幕/对账用）
@@ -236,15 +246,20 @@ fn generate_one(
             ));
             log::info!("AI 段 {}/{} 第 {} 次重试", project_id, segment_key, attempt);
         }
-        match generate_attempt(project_id, segment_key, &prompt, &images, &aspect_ratio, duration, &out_dir, timeout_secs) {
+        match generate_attempt(
+            project_id,
+            segment_key,
+            &prompt,
+            &images,
+            &aspect_ratio,
+            duration,
+            &out_dir,
+            timeout_secs,
+        ) {
             Ok(video_path) => {
-                if let Err(e) = mark_segment_ready(
-                    project_id,
-                    segment_key,
-                    &video_path,
-                    &copy_text,
-                    generation,
-                ) {
+                if let Err(e) =
+                    mark_segment_ready(project_id, segment_key, &video_path, &copy_text, generation)
+                {
                     last_err = Some(SomaError::VideoGen(e));
                     continue;
                 }
@@ -324,7 +339,12 @@ fn generate_attempt(
             None => Ok(()),
         }
     }) {
-        log::warn!("AI 段 {}/{} task_id 写回失败: {}", project_id, segment_key, e);
+        log::warn!(
+            "AI 段 {}/{} task_id 写回失败: {}",
+            project_id,
+            segment_key,
+            e
+        );
     }
 
     let status = bridge(soma_stock::aivideo::poll_until_done(
@@ -341,12 +361,12 @@ fn generate_attempt(
                 .ok_or_else(|| SomaError::VideoGen("生成成功但未返回视频地址".into()))?;
             std::fs::create_dir_all(out_dir).map_err(SomaError::Io)?;
             let save_path = out_dir.join("video.mp4").to_string_lossy().to_string();
-            bridge(provider.download_video(url, &save_path))??;            Ok(save_path)
+            bridge(provider.download_video(url, &save_path))??;
+            Ok(save_path)
         }
-        soma_stock::aivideo::VideoGenStatus::Failed { message } => Err(SomaError::VideoGen(format!(
-            "Vidu 生成失败: {}",
-            message
-        ))),
+        soma_stock::aivideo::VideoGenStatus::Failed { message } => {
+            Err(SomaError::VideoGen(format!("Vidu 生成失败: {}", message)))
+        }
         _ => Err(SomaError::VideoGen("生成超时".into())),
     }
 }
@@ -360,8 +380,8 @@ fn collect_reference_images(
     template: &ScriptTemplate,
     segment_key: &str,
 ) -> Result<Vec<String>, SomaError> {
-    let materials = ad_store::with_ad_store(|s| s.list_materials(&project.id))
-        .map_err(SomaError::VideoGen)?;
+    let materials =
+        ad_store::with_ad_store(|s| s.list_materials(&project.id)).map_err(SomaError::VideoGen)?;
     let seg = template
         .segments
         .iter()
@@ -388,9 +408,8 @@ fn collect_reference_images(
         let cur = current_of(&slot.code).ok_or_else(|| {
             SomaError::VideoGen(format!("槽位 {}（{}）缺参考图", slot.code, slot.label))
         })?;
-        let bytes = std::fs::read(&cur.file_path).map_err(|e| {
-            SomaError::VideoGen(format!("读取参考图失败 {}: {}", cur.file_path, e))
-        })?;
+        let bytes = std::fs::read(&cur.file_path)
+            .map_err(|e| SomaError::VideoGen(format!("读取参考图失败 {}: {}", cur.file_path, e)))?;
         let mime = match std::path::Path::new(&cur.file_path)
             .extension()
             .and_then(|e| e.to_str())
@@ -473,7 +492,12 @@ fn fail_segment(project_id: &str, segment_key: &str, reason: String) -> Result<(
         rec.updated_at = chrono::Utc::now().to_rfc3339();
         s.upsert_segment(&rec)
     }) {
-        log::error!("AI 段 {}/{} 失败状态落库失败: {}", project_id, segment_key, e);
+        log::error!(
+            "AI 段 {}/{} 失败状态落库失败: {}",
+            project_id,
+            segment_key,
+            e
+        );
     }
     Err(SomaError::VideoGen(reason))
 }
@@ -518,9 +542,6 @@ mod credit_gate_tests {
         assert!(h.contains("充值"));
         assert!(h.contains("待分镜"));
         // 非积分不足错误保持原样透传
-        assert_eq!(
-            humanize_ai_failure("内容审核未通过"),
-            "内容审核未通过"
-        );
+        assert_eq!(humanize_ai_failure("内容审核未通过"), "内容审核未通过");
     }
 }
