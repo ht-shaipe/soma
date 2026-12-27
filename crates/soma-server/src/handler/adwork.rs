@@ -908,15 +908,25 @@ async fn try_generate_copies(
 /// manual 受保护字段跳过；超预算保存但告警（「开始合成」时才硬拦截，M3 落地）
 async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let id = param.value.get_def_string("project_id", "");
+    // v4.1：可选 segment_key（只生成该段台词）+ force（覆盖手写台词，分镜台「AI 生成台词」按钮用）
+    let only_seg = param.value.get_def_string("segment_key", "");
+    let force = param
+        .value
+        .get("force")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
     let mut project = ad_store::with_ad_store(|s| s.get_project(&id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
 
-    // 组装待填字段：manual 受保护/模板指定手写的字段跳过
+    // 组装待填字段：manual 受保护/模板指定手写的字段跳过（force 时允许覆盖，用户显式点击 = 放弃手写版本）
     let mut targets: Vec<(String, String, u32, String)> = Vec::new(); // (segment_key, copy_key, budget, label)
     let mut skipped_manual = 0usize;
     for seg in &template.segments {
+        if !only_seg.is_empty() && seg.key != only_seg {
+            continue;
+        }
         for cf in &seg.copy_fields {
             let has_value = project
                 .copy_values
@@ -928,7 +938,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
                 .get(&cf.key)
                 .map(|s| s == "manual")
                 .unwrap_or(false);
-            if manual_protected || (cf.source != "ai_draft" && has_value) {
+            if !force && (manual_protected || (cf.source != "ai_draft" && has_value)) {
                 skipped_manual += 1;
                 continue;
             }
@@ -941,6 +951,12 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
 
     let mut warnings: Vec<String> = Vec::new();
     if targets.is_empty() {
+        if !only_seg.is_empty() {
+            return Err(error!(
+                "段 {} 不存在或没有可生成的台词字段",
+                only_seg
+            ));
+        }
         return Ok(value!({
             "project": jv(&project),
             "filled": 0,

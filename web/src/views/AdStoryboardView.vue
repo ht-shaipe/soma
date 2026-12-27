@@ -249,6 +249,29 @@
                   {{ copyChars(c.key, c.chars) }}/{{ c.char_budget ?? '—' }}
                 </span>
               </div>
+              <!-- v4.1：AI 生成台词（只出文字不动视频；不满意可反复点） -->
+              <div class="copy-ai-row">
+                <el-button
+                  link
+                  type="primary"
+                  size="small"
+                  :loading="genCopySeg === seg.key"
+                  :aria-label="`${seg.title} AI 生成台词`"
+                  @click="aiCopyOne(seg)"
+                >
+                  {{ (seg.copies.some((c) => (copyEdits[c.key] ?? c.value).trim()) ? 'AI 重写台词' : 'AI 生成台词') }}
+                </el-button>
+                <span class="copy-ai-tip">先定台词，再点「AI 生成」出视频</span>
+              </div>
+              <!-- v4.1：台词已改、视频还是旧台词生成的（口播会与字幕对不上） -->
+              <el-alert
+                v-if="isCopyStale(seg)"
+                class="copy-stale"
+                type="warning"
+                :closable="false"
+                show-icon
+                title="台词已修改，当前视频还是旧台词生成的口播——请点「重新生成」更新该段视频"
+              />
             </template>
           </div>
 
@@ -500,6 +523,7 @@ import { Loading, Picture } from '@element-plus/icons-vue'
 import {
   approveMaterial,
   generateSegment,
+  generateSegmentCopy,
   getRender,
   getStoryboard,
   listRenders,
@@ -755,6 +779,39 @@ async function generateOne(seg: StoryboardSegmentView) {
   } finally {
     launching.value = ''
   }
+}
+
+/** v4.1：AI 生成/重写该段台词（force 覆盖手写版本；生成的是文字，不动视频） */
+const genCopySeg = ref('')
+async function aiCopyOne(seg: StoryboardSegmentView) {
+  genCopySeg.value = seg.key
+  try {
+    const res = await generateSegmentCopy(projectId.value, seg.key, true)
+    // AI 重写 = 用户明确放弃本地未保存的手写版本，清掉避免旧编辑残留显示
+    for (const c of seg.copies) delete copyEdits.value[c.key]
+    if (res.project && detail.value) detail.value.project = res.project
+    await refreshSilent()
+    if (res.filled > 0) {
+      ElMessage.success(`台词已生成（${res.filled} 条），满意后点「AI 生成」出视频`)
+    } else {
+      ElMessage.warning(res.warnings.join('；') || '台词未生成，请重试或手写')
+    }
+  } catch (e) {
+    ElMessage.error(`台词生成失败：${(e as Error).message}`)
+  } finally {
+    genCopySeg.value = ''
+  }
+}
+
+/** v4.1：台词一致性——AI 段已有视频但当前文案与生成时台词快照不一致（旧视频口播过时） */
+function isCopyStale(seg: StoryboardSegmentView): boolean {
+  const snapshot = seg.record?.copy_text
+  if (!snapshot || segRecordStatus(seg) !== 'ready') return false
+  const current = seg.copies
+    .map((c) => copyEdits.value[c.key] ?? c.value)
+    .filter((v) => v.trim().length > 0)
+    .join('，')
+  return current.length > 0 && current !== snapshot
 }
 
 function startPolling() {
@@ -1203,6 +1260,20 @@ async function doReview(decision: 'accept' | 'reject') {
   gap: 8px;
   align-items: start;
   margin-bottom: 10px;
+}
+/* v4.1：AI 生成台词行 + 台词过时提示 */
+.copy-ai-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.copy-ai-tip {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+.copy-stale {
+  margin-bottom: 8px;
 }
 .copy-label {
   font-size: 13px;

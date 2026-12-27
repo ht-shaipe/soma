@@ -262,6 +262,13 @@ export function generateCopy(projectId: string) {
   return api.post('/adwork/copy_generate', { project_id: projectId }).then(extractData<CopyGenerateResult>)
 }
 
+/** v4.1：按段生成台词（force=true 覆盖手写版本；分镜台「AI 生成台词」按钮用） */
+export function generateSegmentCopy(projectId: string, segmentKey: string, force = true) {
+  return api
+    .post('/adwork/copy_generate', { project_id: projectId, segment_key: segmentKey, force })
+    .then(extractData<CopyGenerateResult>)
+}
+
 /** M2：运营复核 warn 素材（approved=false → true） */
 export function approveMaterial(materialId: string) {
   return api
