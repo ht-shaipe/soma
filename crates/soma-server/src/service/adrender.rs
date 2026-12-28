@@ -172,8 +172,11 @@ fn build_plan(
                 }
             }
         } else {
+            // 旁白段（v1.3.0 双轨）：上传实拍优先；无实拍且带 prompt_template 时
+            // 回退到 Vidu 生成的画面；两者皆无才 blocker
             let bound = record.and_then(|r| r.material_id.as_deref());
-            match resolve_live_material(&project.id, &seg.key, bound, materials) {
+            let live = resolve_live_material(&project.id, &seg.key, bound, materials);
+            match live {
                 Some(m) => {
                     if m.validation.status == VALIDATION_WARN && !m.approved {
                         blockers.push(format!(
@@ -183,10 +186,28 @@ fn build_plan(
                     }
                     m.file_path.clone()
                 }
-                None => {
-                    blockers.push(format!("段「{}」缺实拍素材", seg.title));
-                    String::new()
-                }
+                None => match record {
+                    Some(r)
+                        if r.status == SEG_STATUS_READY
+                            && r.ai_video_path
+                                .as_deref()
+                                .map(|p| Path::new(p).exists())
+                                .unwrap_or(false) =>
+                    {
+                        r.ai_video_path.clone().unwrap_or_default()
+                    }
+                    _ if seg.prompt_template.is_some() => {
+                        blockers.push(format!(
+                            "段「{}」请上传实拍视频，或在分镜台用 AI 生成画面（二选一）",
+                            seg.title
+                        ));
+                        String::new()
+                    }
+                    _ => {
+                        blockers.push(format!("段「{}」缺实拍素材", seg.title));
+                        String::new()
+                    }
+                },
             }
         };
 
@@ -264,16 +285,10 @@ fn build_plan(
             warnings.push(format!("段「{}」无文案，成片该段无字幕", seg.title));
         }
 
-        let audio = if seg.seg_type == SEG_TYPE_AI_HOST {
-            SegmentAudioPlan {
-                source: AUDIO_SOURCE_VIDEO.to_string(),
-                tts_text: None,
-                tts_lines: Vec::new(),
-                tts_path: None,
-                delay_ms: 0,
-                volume: 1.0,
-            }
-        } else if seg.tts_copy_key.is_some() && !copy_text.is_empty() {
+        // 音轨分支（v5.2 起与段类型解耦）：只要模板声明了 tts_copy_key 且文案非空就走 TTS——
+        // narration_over_live 走实拍+旁白；ai_host 带 tts 时画面来自 Vidu、原声被 TTS 覆盖
+        //（视频轨组装统一 -an 静音，T7 产品特写段即此用法）。其余（ai_host 无 tts / live 无旁白）用原声。
+        let audio = if seg.tts_copy_key.is_some() && !copy_text.is_empty() {
             // 对话段（借鉴丸美样片 2026-12-27）：逐句台词带各自音色，非空时走
             // 逐句合成+拼接；独白段 tts_lines 为空，回退单句合成（兼容旧模板）
             let tts_lines: Vec<SegmentTtsLine> = seg

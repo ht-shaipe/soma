@@ -27,6 +27,11 @@ const RETRY_DELAYS_SECS: [u64; 2] = [5, 15];
 const VIDU_MIN_DURATION_SECS: u32 = 3;
 const VIDU_MAX_DURATION_SECS: u32 = 16;
 
+/// 写实风格后缀：Vidu 等扩散式人物模型对脸部有系统性"理想化"倾向（自带美颜感），
+/// 在提示词出口统一追加写实约束压制。无论提示词来自模板渲染还是运营编辑，都生效——
+/// 这是全局风格指令，不是内容改写（2026-12-27 实拍样片"旗袍.jpepg"出片妆感过重）。
+const REALISTIC_STYLE_SUFFIX: &str = "\n\n风格要求：真实自然的生活纪实感，保持人物真实皮肤纹理与细节，不要美颜磨皮，不要精致妆感，自然室内光线，手机实拍质感。";
+
 /// Vidu 无余额查询接口（§7-1），积分不足只能从失败信息特征识别（中英口径都覆盖）
 ///
 /// 特征词刻意宽松：宁可多映射成充值提示，也不把积分不足当普通失败重试两遍。
@@ -71,7 +76,10 @@ pub fn spawn_segment_generation(
             .iter()
             .find(|s| s.key == *key)
             .ok_or_else(|| format!("段 {} 不在模板中", key))?;
-        if seg.seg_type != SEG_TYPE_AI_HOST {
+        // v1.3.0 双轨：ai_host 固定 AI 生成；旁白段若带 prompt_template（如 T7 ③④）也允许
+        // Vidu 生成画面（照片参考 + 提示词），未上传实拍时的默认路径
+        let ai_capable = seg.seg_type == SEG_TYPE_AI_HOST || seg.prompt_template.is_some();
+        if !ai_capable {
             skipped.push((
                 key.clone(),
                 "实拍段无需 AI 生成，请上传素材绑定".to_string(),
@@ -213,6 +221,7 @@ fn generate_one(
         )
         .ok_or_else(|| SomaError::VideoGen(format!("段 {} 无提示词模板", segment_key)))?,
     };
+    let prompt = format!("{}{}", prompt.trim_end(), REALISTIC_STYLE_SUFFIX);
 
     // 台词快照：该段 copy_fields 对应的文案值拼接（M3 合成字幕/对账用）
     let copy_text = seg

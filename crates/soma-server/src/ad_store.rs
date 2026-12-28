@@ -119,14 +119,18 @@ impl AdStore {
     fn seed_builtin_templates(&self) -> Result<(), String> {
         let t1 = soma_core::workorder::t1_product_ad_seed();
         let t7 = soma_core::workorder::t7_store_traffic_seed();
-        self.seed_template(&t1, Some("1.0.0"))?;
-        // T7 新增模板：只做首次插入，已存在（含用户改动）一律跳过
-        self.seed_template(&t7, None)?;
+        self.seed_template(&t1, Some(&["1.0.0"]))?;
+        // T7 v1.3.0（2026-12-27）：③④ 段双轨化（Vidu 生成优先/实拍可选），未改动的旧版随代码升级
+        self.seed_template(&t7, Some(&["1.0.0", "1.1.0", "1.2.0"]))?;
         Ok(())
     }
 
-    /// 通用模板播种：首次插入；`upgrade_from` 给出旧版本号时随代码升级（不覆盖用户改动版）
-    fn seed_template(&self, t: &ScriptTemplate, upgrade_from: Option<&str>) -> Result<(), String> {
+    /// 通用模板播种：首次插入；`upgrade_from` 列出可升级的旧版本号（未改动的内置旧版随代码升级，不覆盖用户改动版）
+    fn seed_template(
+        &self,
+        t: &ScriptTemplate,
+        upgrade_from: Option<&[&str]>,
+    ) -> Result<(), String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let existing: Option<String> = conn
             .query_row(
@@ -157,8 +161,13 @@ impl AdStore {
                             .and_then(|x| x.as_str())
                             .map(|s| s.to_string())
                     });
-                if let Some(old) = upgrade_from {
-                    if version.as_deref() == Some(old) {
+                if let Some(old_versions) = upgrade_from {
+                    if version
+                        .as_deref()
+                        .map(|v| old_versions.contains(&v))
+                        .unwrap_or(false)
+                    {
+                        let old = version.clone().unwrap_or_default();
                         let new_data = serde_json::to_string(t).map_err(|e| e.to_string())?;
                         conn.execute(
                             "UPDATE ad_templates SET data = ?1, updated_at = ?2 WHERE id = ?3",

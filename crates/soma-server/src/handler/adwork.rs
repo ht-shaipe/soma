@@ -1294,24 +1294,54 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             )
         });
 
-        // AI 段就绪状态
-        if seg.seg_type == SEG_TYPE_AI_HOST {
+        // AI 段就绪状态；双轨旁白段（v1.3.0）AI 未就绪但已有实拍时不阻塞
+        let dual_track = seg.seg_type != SEG_TYPE_AI_HOST && seg.prompt_template.is_some();
+        if seg.seg_type == SEG_TYPE_AI_HOST || dual_track {
+            let has_live = seg.material_slots.iter().any(|s| {
+                s.kind == SLOT_KIND_VIDEO
+                    && materials.iter().any(|m| {
+                        m.segment_key == seg.key
+                            && m.slot_code == s.code
+                            && m.validation.status != VALIDATION_REJECT
+                    })
+            });
             match record {
                 Some(r) if r.status == SEG_STATUS_READY => {}
                 Some(r) if r.status == SEG_STATUS_GENERATING => {
-                    blockers.push(format!("段「{}」AI 视频生成中", seg.title));
+                    blockers.push(format!(
+                        "段「{}」AI 视频生成中{}",
+                        seg.title,
+                        if has_live {
+                            "（就绪后优先用 AI 画面，也可直接绑定实拍）"
+                        } else {
+                            ""
+                        }
+                    ));
                 }
                 Some(r) if r.status == SEG_STATUS_FAILED => {
                     blockers.push(format!(
-                        "段「{}」AI 视频生成失败：{}",
+                        "段「{}」AI 视频生成失败：{}{}",
                         seg.title,
-                        r.failed_reason.clone().unwrap_or_default()
+                        r.failed_reason.clone().unwrap_or_default(),
+                        if dual_track && has_live {
+                            "（已上传实拍，将优先使用实拍）"
+                        } else {
+                            ""
+                        }
                     ));
                 }
-                Some(_) => {
-                    blockers.push(format!("段「{}」AI 视频未生成", seg.title));
+                _ if dual_track && has_live => {} // 实拍兜底就绪
+                Some(_) | None => {
+                    blockers.push(format!(
+                        "段「{}」AI 视频未生成{}",
+                        seg.title,
+                        if dual_track {
+                            "（可生成或上传实拍，二选一）"
+                        } else {
+                            ""
+                        }
+                    ));
                 }
-                None => blockers.push(format!("段「{}」AI 视频未生成", seg.title)),
             }
         }
 
@@ -1451,7 +1481,7 @@ async fn segment_generate(param: &RequestParameter) -> Result<Value> {
         _ => template
             .segments
             .iter()
-            .filter(|s| s.seg_type == SEG_TYPE_AI_HOST)
+            .filter(|s| s.seg_type == SEG_TYPE_AI_HOST || s.prompt_template.is_some())
             .map(|s| s.key.clone())
             .collect(),
     };

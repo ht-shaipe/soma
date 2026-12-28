@@ -43,7 +43,9 @@ impl AiVideoProvider for ViduVideo {
             fps: None,
             duration: Some(params.duration as i32),
             aspect_ratio: Some(params.aspect_ratio.clone()),
-            prompt_optimizer: None,
+            // 显式关闭 Vidu 服务端提示词自动优化：默认开启时会往"精致/好看"方向扩写，
+            // 放大模型自带的美颜倾向；我们自己的提示词已含写实风格约束（adgen 侧统一追加）
+            prompt_optimizer: Some(false),
         };
         let result = self
             .multi_modal

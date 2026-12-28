@@ -184,8 +184,8 @@
               <el-tag size="small" :type="segTypeTagType(seg.seg_type)">
                 {{ segTypeLabel(seg.seg_type) }}
               </el-tag>
-              <!-- AI 段：显示生成状态；实拍段：显示素材齐备情况 -->
-              <el-tag v-if="seg.seg_type === 'ai_host'" size="small" :type="segStatusTagType(seg)" effect="plain">
+              <!-- AI 段/双轨段：显示生成状态；纯实拍段：显示素材齐备情况 -->
+              <el-tag v-if="isAiCapable(seg)" size="small" :type="segStatusTagType(seg)" effect="plain">
                 {{ segStatusLabel(seg) }}
               </el-tag>
               <el-tag v-else size="small" :type="segHasMaterial(seg) ? 'success' : 'danger'" effect="plain">
@@ -275,8 +275,8 @@
             </template>
           </div>
 
-          <!-- AI 主播段额外区：提示词 + 生成/成片 -->
-          <div v-if="seg.seg_type === 'ai_host'" class="ai-block">
+          <!-- AI 生成区（ai_host 段 + 带提示词的双轨旁白段）：提示词 + 生成/成片 -->
+          <div v-if="isAiCapable(seg)" class="ai-block">
             <div class="block-title-row">
               <span class="block-title">{{ t('adStoryboard.promptSection') }}</span>
               <el-button
@@ -924,12 +924,20 @@ function formatSecs(v: number | null | undefined): string {
   return Number.isInteger(v) ? String(v) : String(Math.round(v * 10) / 10)
 }
 
+// 双轨判定（v1.3.0）：ai_host 固定 AI 生成；旁白段带渲染后提示词（prompt_preview 非空
+// 即模板声明了 prompt_template）时也支持 Vidu 生成画面，实拍上传优先、AI 兜底
+function isAiCapable(seg: StoryboardSegmentView): boolean {
+  return seg.seg_type === 'ai_host' || !!seg.prompt_preview
+}
+
 function segTimelineType(seg: StoryboardSegmentView): string {
-  if (seg.seg_type === 'ai_host') {
+  if (isAiCapable(seg)) {
     const st = segRecordStatus(seg)
     if (st === 'ready') return 'success'
     if (st === 'generating') return 'primary'
     if (st === 'failed') return 'danger'
+    // 双轨旁白段：AI 未生成但有实拍也算就绪
+    if (seg.seg_type !== 'ai_host' && segHasMaterial(seg)) return 'success'
     return 'info'
   }
   return segHasMaterial(seg) ? 'success' : 'danger'

@@ -851,14 +851,18 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
 /// - 全程快节奏（5~6s/段，总时长 18~25s），面向本地商户到店转化
 /// - 落地路径选 A（低成本）：对话段用 live 实拍 + TTS 双音色，不走 Vidu 多人生成
 pub fn t7_store_traffic_seed() -> ScriptTemplate {
-    let dialogue_video = MaterialSlot {
-        code: "D1".to_string(),
-        kind: SLOT_KIND_VIDEO.to_string(),
-        label: "两人互动实拍视频（朋友对话/递产品动作，单人或双人侧面均可）".to_string(),
+    // 对话钩子段：画面走 Vidu 多主体生成（2026-12-27 用户拍板）——两张主体参考照
+    // + 提示词直接生成两人互动对话，不再要求两人实拍视频采集。音画同出（§8-1 同口径），
+    // 台词进提示词由 Vidu 原生音轨出声；copy 字段保留 role/voice 备未来切 TTS 覆盖方案。
+    let subject_photo = |code: &str, label: &str| MaterialSlot {
+        code: code.to_string(),
+        kind: SLOT_KIND_PHOTO.to_string(),
+        label: label.to_string(),
         rules: SlotRules {
             orientation: Some("portrait".to_string()),
-            min_duration_secs: Some(4.0),
-            max_duration_secs: Some(8.0),
+            min_long_edge: Some(1080),
+            // 每张主体照只放一个人，两人同框由生成阶段合成
+            forbidden: vec!["certificates".to_string(), "multi_person".to_string()],
             ..Default::default()
         },
     };
@@ -877,15 +881,18 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t7_store_traffic".to_string(),
         name: "T7 到店引流四段式".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.3.0".to_string(),
         status: "enabled".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "hook_dialogue".to_string(),
                 title: "① 对话钩子（朋友发问戳痛点）".to_string(),
-                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
                 target_duration_secs: 6.0,
-                material_slots: vec![dialogue_video],
+                material_slots: vec![
+                    subject_photo("F1", "朋友主体照（提问者，单人清晰正脸/侧脸）"),
+                    subject_photo("H1", "主角主体照（被问者，单人清晰正脸）"),
+                ],
                 fact_fields: vec![
                     FactField {
                         key: "product_name".to_string(),
@@ -913,7 +920,7 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                         source: "ai_draft".to_string(),
                         char_budget: Some(12),
                         role: Some("朋友".to_string()),
-                        // 朋友角色用云希以外的女声与主角区分；主角走全局默认音色
+                        // 画面已改 Vidu 音画同出（v1.1.0），voice 字段留作未来切 TTS 覆盖方案的配置位
                         voice: Some("zh-CN-XiaoyiNeural".to_string()),
                     },
                     CopyField {
@@ -925,8 +932,11 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                         voice: None,
                     },
                 ],
-                prompt_template: None,
-                tts_copy_key: Some("friend_hook".to_string()),
+                prompt_template: Some(
+                    "画面中有两位年轻女性：[@图1] 是朋友（发问者），[@图2] 是主角（被问者），两人形象与发型严格保持参考照一致。室内生活化场景（客厅/化妆间），两人相对而坐。朋友侧身凑近观察主角面部，开口说「{friend_hook}」；主角略带无奈地回应说「{lead_reply}」，并拿起 {product_name} 递向朋友展示。两人交替对话，口型与台词同步，表情自然生动，中景构图。".to_string(),
+                ),
+                // §8-1 同口径：ai_host 段台词进 prompt，由 Vidu 原生音轨出声（音画同出，2026-12-27 用户拍板）
+                tts_copy_key: None,
                 narrative_perspective: Some(
                     "friend_hook 是朋友/闺蜜视角，向主角发问戳痛点，语气像熟人随口一问；lead_reply 是主角第一人称回应，自然带出「{product_name}」，两句连起来是一段完整对话，不要各自成段".to_string(),
                 ),
@@ -935,14 +945,14 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
             TemplateSegment {
                 key: "product_show".to_string(),
                 title: "② 产品露出（特写+花字标题）".to_string(),
-                seg_type: SEG_TYPE_LIVE.to_string(),
+                // v1.2.0（2026-12-27 用户拍板）：画面也走 Vidu 生成——背景照 + 产品照 + 提示词
+                // 出特写运镜画面（无人物，Vidu 原声无人声）；旁白走 TTS 覆盖（tts_copy_key 驱动）
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
                 target_duration_secs: 5.0,
-                material_slots: vec![live_video(
-                    "P1",
-                    "产品/服务特写视频（产品摆拍或服务画面）",
-                    3.5,
-                    7.0,
-                )],
+                material_slots: vec![
+                    subject_photo("B1", "背景场景照（产品摆放的室内场景，无人物）"),
+                    subject_photo("C1", "产品主体照（产品清晰完整正面/45度）"),
+                ],
                 fact_fields: vec![FactField {
                     key: "care_focus".to_string(),
                     label: "主打卖点".to_string(),
@@ -958,7 +968,10 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     role: None,
                     voice: None,
                 }],
-                prompt_template: None,
+                prompt_template: Some(
+                    "以 [@图1] 为背景场景，将 [@图2] 的产品自然置于场景中央做主视觉，镜头缓慢推近做产品特写，光影柔和通透，突出产品包装细节与质感，无人物出镜，画面干净高级。".to_string(),
+                ),
+                // 画面无人物，Vidu 原声无人声；旁白走 TTS 覆盖（build_plan 按 tts_copy_key 驱动）
                 tts_copy_key: Some("product_pitch".to_string()),
                 narrative_perspective: Some(
                     "主角第一人称种草视角，口语化介绍「{care_focus}」，只描述卖点方向不承诺功效".to_string(),
@@ -972,14 +985,14 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
             TemplateSegment {
                 key: "store_guide".to_string(),
                 title: "③ 到店场景（顾问引导）".to_string(),
+                // v1.3.0（2026-12-27 用户拍板）：画面双轨——默认 Vidu 生成（照片+提示词），
+                // 也允许上传实拍视频；旁白固定 TTS
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
                 target_duration_secs: 5.0,
-                material_slots: vec![live_video(
-                    "V1",
-                    "到店场景视频（接待/咨询/服务过程）",
-                    3.5,
-                    7.0,
-                )],
+                material_slots: vec![
+                    subject_photo("G1", "店内场景照（接待区/咨询区，无人物或人物次要）"),
+                    live_video("V1", "到店场景视频（可选：上传实拍优先；不上传则走 AI 生成）", 3.5, 7.0),
+                ],
                 fact_fields: vec![],
                 copy_fields: vec![CopyField {
                     key: "store_guide".to_string(),
@@ -989,7 +1002,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     role: None,
                     voice: None,
                 }],
-                prompt_template: None,
+                prompt_template: Some(
+                    "场景为 [@图1] 的门店室内环境，一位亲切的专业顾问正在向顾客介绍 {product_name}，两人面对面交流，顾问做出讲解手势，顾客倾听点头，中景构图，氛围温馨可信。".to_string(),
+                ),
                 tts_copy_key: Some("store_guide".to_string()),
                 narrative_perspective: Some(
                     "引导视角：告诉观众可以到店了解产品与正确使用方法，语气亲切不说教".to_string(),
@@ -1003,14 +1018,13 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
             TemplateSegment {
                 key: "store_cta".to_string(),
                 title: "④ 门店背书+软 CTA".to_string(),
+                // v1.3.0：画面双轨同 ③——默认 Vidu 空镜运镜，也允许上传实拍
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
                 target_duration_secs: 5.0,
-                material_slots: vec![live_video(
-                    "V2",
-                    "门店环境视频（门头/前台/服务区空镜）",
-                    3.5,
-                    7.0,
-                )],
+                material_slots: vec![
+                    subject_photo("E1", "门店环境照（门头/前台/服务区，无人物）"),
+                    live_video("V2", "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）", 3.5, 7.0),
+                ],
                 fact_fields: vec![FactField {
                     key: "cta_type".to_string(),
                     label: "行动号召".to_string(),
@@ -1030,7 +1044,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     role: None,
                     voice: None,
                 }],
-                prompt_template: None,
+                prompt_template: Some(
+                    "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。".to_string(),
+                ),
                 tts_copy_key: Some("cta_copy".to_string()),
                 narrative_perspective: Some(
                     "召集号召视角：面向同类需求的观众发出邀请，用软性表达（了解/试试看/咨询），不用硬广词".to_string(),
@@ -1052,14 +1068,40 @@ pub fn check_readiness(
     let mut missing: Vec<String> = Vec::new();
 
     for seg in &template.segments {
-        for slot in &seg.material_slots {
-            let has_pass = materials.iter().any(|m| {
+        // 双轨段（v1.3.0，带 prompt_template 的旁白段）：画面「上传实拍视频」或
+        // 「补齐 AI 参考照片」二选一即可，不强制两者都交
+        let dual_track = seg.prompt_template.is_some()
+            && seg.seg_type == SEG_TYPE_NARRATION_OVER_LIVE
+            && seg.material_slots.iter().any(|s| s.kind == SLOT_KIND_PHOTO);
+        let has = |slot_code: &str| -> bool {
+            materials.iter().any(|m| {
                 m.segment_key == seg.key
-                    && m.slot_code == slot.code
+                    && m.slot_code == slot_code
                     && m.validation.status != VALIDATION_REJECT
-            });
-            if !has_pass {
-                missing.push(format!("{}：缺少「{}」", seg.title, slot.label));
+            })
+        };
+        if dual_track {
+            let video_ok = seg
+                .material_slots
+                .iter()
+                .filter(|s| s.kind == SLOT_KIND_VIDEO)
+                .all(|s| has(&s.code));
+            let photos_ok = seg
+                .material_slots
+                .iter()
+                .filter(|s| s.kind == SLOT_KIND_PHOTO)
+                .all(|s| has(&s.code));
+            if !video_ok && !photos_ok {
+                missing.push(format!(
+                    "{}：请上传实拍视频，或补齐 AI 参考照片后用 Vidu 生成（二选一）",
+                    seg.title
+                ));
+            }
+        } else {
+            for slot in &seg.material_slots {
+                if !has(&slot.code) {
+                    missing.push(format!("{}：缺少「{}」", seg.title, slot.label));
+                }
             }
         }
         for fact in &seg.fact_fields {
@@ -1271,24 +1313,34 @@ mod tests {
             total
         );
 
-        // 首段 = 对话钩子：双角色台词 + 不同音色，走 TTS 旁白（落地路径 A，不依赖 Vidu 多人生成）
+        // 首段 = 对话钩子：画面走 Vidu 多主体生成（v1.1.0 用户拍板，2026-12-27），
+        // 两张主体参考照 + 对话提示词，音画同出；role/voice 保留备 TTS 覆盖方案
         let hook = &t.segments[0];
         assert_eq!(hook.key, "hook_dialogue");
+        assert_eq!(hook.seg_type, SEG_TYPE_AI_HOST);
         assert_eq!(hook.copy_fields.len(), 2);
-        let voices: Vec<Option<&String>> = hook
-            .copy_fields
-            .iter()
-            .map(|cf| cf.voice.as_ref())
-            .collect();
-        assert!(voices[0].is_some(), "朋友角色应指定音色");
-        assert!(voices[1].is_none(), "主角走全局默认音色");
-        assert_ne!(voices[0], voices[1], "对话两句音色必须可区分");
         assert!(hook.copy_fields.iter().all(|cf| cf.role.is_some()));
-        assert!(hook.tts_copy_key.is_some());
+        assert!(hook.tts_copy_key.is_none(), "音画同出，不走 TTS 旁白");
         assert!(hook.narrative_perspective.is_some());
+        // 两个 photo 槽位（朋友/主角主体照），供 collect_reference_images 按 [@图N] 顺序收集
+        assert_eq!(hook.material_slots.len(), 2);
+        assert!(hook
+            .material_slots
+            .iter()
+            .all(|s| s.kind == SLOT_KIND_PHOTO));
+        let prompt = hook.prompt_template.as_ref().unwrap();
+        assert!(prompt.contains("[@图1]") && prompt.contains("[@图2]"));
+        assert!(prompt.contains("{friend_hook}") && prompt.contains("{lead_reply}"));
 
-        // 产品露出段带花字标题，含事实占位
+        // 产品露出段（v1.2.0）：画面走 Vidu 生成（背景+产品两张主体照），旁白 TTS 覆盖，带花字
         let product = &t.segments[1];
+        assert_eq!(product.seg_type, SEG_TYPE_AI_HOST);
+        assert_eq!(product.tts_copy_key.as_deref(), Some("product_pitch"));
+        assert!(product
+            .material_slots
+            .iter()
+            .all(|s| s.kind == SLOT_KIND_PHOTO));
+        assert!(product.prompt_template.as_ref().unwrap().contains("[@图1]"));
         let overlay = product.title_overlay.as_ref().unwrap();
         assert_eq!(overlay.style, "title_yellow");
         assert!(overlay.text.contains("{product_name}"));
@@ -1297,6 +1349,133 @@ mod tests {
         // 到店引导/CTA 段：软 CTA 视角约束 + 花字
         assert!(t.segments[2].title_overlay.is_some());
         assert!(t.segments[3].narrative_perspective.is_some());
+        // ③④ 双轨段（v1.3.0）：照片(AI 参考)+视频(可选实拍)双槽并存，带 prompt_template
+        for seg in [&t.segments[2], &t.segments[3]] {
+            assert_eq!(seg.seg_type, SEG_TYPE_NARRATION_OVER_LIVE);
+            assert!(
+                seg.prompt_template.as_ref().unwrap().contains("[@图1]"),
+                "段 {} 应有 AI 生成提示词",
+                seg.key
+            );
+            assert_eq!(
+                seg.material_slots
+                    .iter()
+                    .filter(|s| s.kind == SLOT_KIND_PHOTO)
+                    .count(),
+                1,
+                "段 {} 应有 1 个照片槽",
+                seg.key
+            );
+            assert_eq!(
+                seg.material_slots
+                    .iter()
+                    .filter(|s| s.kind == SLOT_KIND_VIDEO)
+                    .count(),
+                1,
+                "段 {} 应有 1 个视频槽",
+                seg.key
+            );
+            assert!(seg.tts_copy_key.is_some(), "双轨段旁白仍走 TTS");
+        }
+    }
+
+    /// 双轨段就绪判定：实拍视频与 AI 参考照片二选一即满足（v1.3.0）
+    #[test]
+    fn test_t7_dual_track_readiness() {
+        fn mk_project(template_id: &str) -> AdProject {
+            AdProject {
+                id: "p1".into(),
+                template_id: template_id.into(),
+                name: "测试单".into(),
+                fact_values: BTreeMap::new(),
+                copy_values: BTreeMap::new(),
+                copy_meta: BTreeMap::new(),
+                template_snapshot: None,
+                copy_from_project_id: None,
+                slot_notes: BTreeMap::new(),
+                feedbacks: Vec::new(),
+                accepted_by: None,
+                accepted_at: None,
+                accept_rounds: 0,
+                aspect_ratio: String::new(),
+                status: STATUS_COLLECTING.into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            }
+        }
+        fn mk_material(seg_key: &str, code: &str) -> ProjectMaterial {
+            ProjectMaterial {
+                id: crate::utils::get_uuid(),
+                project_id: "p1".into(),
+                segment_key: seg_key.into(),
+                slot_code: code.into(),
+                file_path: "/tmp/x.bin".into(),
+                original_name: "x.bin".into(),
+                kind: "photo".into(),
+                validation: MaterialValidation::pass("测试素材"),
+                approved: false,
+                reused_from: None,
+                transcoded_from: None,
+                note: None,
+                created_at: "2026-01-01".into(),
+            }
+        }
+        let t = t7_store_traffic_seed();
+        let mut p = mk_project(&t.id);
+        // 预填必填事实字段（本测试只关注素材槽位的二选一逻辑）
+        p.fact_values
+            .insert("product_name".into(), "测试眼霜".into());
+        p.fact_values
+            .insert("pain_point".into(), "熬夜后状态差显疲惫".into());
+        p.fact_values
+            .insert("care_focus".into(), "眼周淡纹焕亮".into());
+        p.fact_values
+            .insert("cta_type".into(), "到店咨询了解".into());
+        // ③④ 段：只给照片，不给视频 → 无缺项（AI 生成路径）
+        let materials = vec![
+            mk_material("store_guide", "G1"),
+            mk_material("store_cta", "E1"),
+        ];
+        let (_, missing) = check_readiness(&t, &p, &materials);
+        let seg_missing: Vec<_> = missing
+            .iter()
+            .filter(|m| m.contains("③") || m.contains("④"))
+            .collect();
+        assert!(
+            seg_missing.is_empty(),
+            "只给照片也应就绪，实际: {:?}",
+            seg_missing
+        );
+        // 反向：只给视频不给照片 → 同样无缺项（实拍路径）
+        let materials_v = vec![
+            {
+                let mut m = mk_material("store_guide", "V1");
+                m.kind = "video".into();
+                m
+            },
+            {
+                let mut m = mk_material("store_cta", "V2");
+                m.kind = "video".into();
+                m
+            },
+        ];
+        let (_, missing_v) = check_readiness(&t, &p, &materials_v);
+        let seg_missing_v: Vec<_> = missing_v
+            .iter()
+            .filter(|m| m.contains("③") || m.contains("④"))
+            .collect();
+        assert!(
+            seg_missing_v.is_empty(),
+            "只给视频也应就绪，实际: {:?}",
+            seg_missing_v
+        );
+        // 都不给 → 有缺项提示二选一
+        let (_, missing_none) = check_readiness(&t, &p, &[]);
+        assert!(
+            missing_none.iter().any(|m| m.contains("二选一")),
+            "缺项提示应含二选一语义: {:?}",
+            missing_none
+        );
     }
 
     /// 提示词渲染：占位替换、未填占位清空、[@图N] 保留（§5.1）
