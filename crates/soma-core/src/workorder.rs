@@ -630,6 +630,61 @@ pub fn transcode_image_to_jpeg(input_path: &std::path::Path) -> Result<std::path
     Err("照片格式转换失败：请从手机相册重新选择照片上传，或改用 JPG 格式".to_string())
 }
 
+/// 自动截取超长视频到合规时长（2026-12-29：用户上传实拍视频常超 3.5~7 秒约束）
+///
+/// 如果视频时长 > max_secs + 0.5（复用 validate 容差），用 ffmpeg `-c copy` 截取前
+/// ceil(max_secs) 秒（不重编码，秒级完成），输出到同目录下 `_clipped.mp4`。
+/// 截取成功后删除原始超长文件。返回 (最终文件路径, 是否截取, 原时长秒数)。
+///
+/// 截取失败或未超长时原样返回路径，不阻断流程（交由 validate_media 给出真实原因）。
+pub fn auto_clip_video_if_too_long(
+    path: &str,
+    max_duration_secs: f64,
+) -> Result<(String, bool, Option<f64>), String> {
+    let probe = probe_media(path)?;
+    let original_dur = probe.duration_secs;
+    let too_long = original_dur
+        .map(|d| d > max_duration_secs + 0.5)
+        .unwrap_or(false);
+    if !too_long {
+        return Ok((path.to_string(), false, original_dur));
+    }
+    // 向上取整到整数秒（如 max=7.0 → 截取 7 秒），给 validate 留容差
+    let clip_secs = max_duration_secs.ceil() as u64;
+    let src = std::path::Path::new(path);
+    let dir = src.parent().ok_or("无法获取文件目录")?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("无法获取文件名")?;
+    let dst = dir.join(format!("{}_clipped.mp4", stem));
+    let dst_str = dst.to_string_lossy().to_string();
+
+    // -c copy 不重编码，秒级完成；-t 按秒截取
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-i",
+            path,
+            "-t",
+            &clip_secs.to_string(),
+            "-c",
+            "copy",
+            &dst_str,
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg 执行失败: {}", e))?;
+
+    if !output.status.success() || !dst.exists() {
+        // 截取失败：原样返回，交由 validate_media reject 并透出真实时长
+        return Ok((path.to_string(), false, original_dur));
+    }
+
+    // 截取成功：删除原始超长文件
+    let _ = std::fs::remove_file(path);
+    Ok((dst_str, true, original_dur))
+}
+
 /// 文案字数统计口径（v3 §5.5）：按 Unicode 字符计，含标点、不含空白与换行
 pub fn count_copy_chars(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
@@ -1326,37 +1381,40 @@ fn mk_copy_preset(
 /// 与 T7 的差异：开场从「这家店」而不是「产品/痛点」切入，③才引出产品，
 /// 适合做门店探访、环境种草、本地生活类内容。
 pub fn t8_store_visit_seed() -> ScriptTemplate {
+    let host_photo = "主角主体照（探店博主，单人清晰正脸）";
     let store_photo = "门店环境照（门头/前台/服务区，无人物）";
     let scene_photo = "店内场景照（接待区/服务区，无人物或人物次要）";
     let product_photo = "产品主体照（产品清晰完整正面/45度）";
     ScriptTemplate {
         id: "t8_store_visit".to_string(),
         name: "T8 门店探访型".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.1.2".to_string(),
         status: "enabled".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "visit_open".to_string(),
-                title: "① 探店开场（门头/门店环境空镜）".to_string(),
-                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
-                target_duration_secs: 5.0,
+                title: "① 探店开场（主角出镜口播）".to_string(),
+                // v1.1.0：从纯空镜画外音改为主角出镜口播（Vidu 音画同出，锁口型）
+                // 加 H1 主角主体照，主角对镜头说开场白，背景为门店环境
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
+                target_duration_secs: 8.0,
                 material_slots: vec![
+                    tpl_photo_slot("H1", host_photo),
+                    // E1 门店环境照：①④同组复用（①作主角背景参考，④作空镜收尾）
                     tpl_photo_slot("E1", store_photo),
-                    tpl_video_slot(
-                        "V1",
-                        "门店环境视频（①④共用同一段实拍：门头/门店外景空镜，3.5~7秒）",
-                        3.5,
-                        7.0,
-                    ),
                 ],
                 fact_fields: vec![],
-                copy_fields: vec![tpl_copy("visit_hook", "探店开场旁白", 14)],
+                copy_fields: vec![tpl_copy("visit_hook", "探店开场口播", 18)],
                 prompt_template: Some(
-                    "真实抖音风格生活短视频。以 [@图1] 的门店环境为背景做探店开场空镜，镜头从门店外景缓慢推近至店内，展示门头与整体环境，明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围真实可信。".to_string(),
+                    // v1.1.2：强化 [@图2] 背景权重——去掉"白天明亮的室外街道"独立背景描述
+                    // （Vidu 会优先服从文字背景而忽略 [@图2] 图片），改为以 [@图2] 为背景权威来源，
+                    // 明确"背景与[@图2]保持一致，不得替换"
+                    // 反磨皮与 T7①/T9① 同口径；主角形象严格服从 [@图1]，门店背景服从 [@图2]
+                    "真实抖音风格生活短视频。以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在 [@图2] 的门店前，被门店吸引后自然停下脚步，微微转身面向镜头。面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲服，背景环境（门店门头/外景/服务区等）与 [@图2] 参考照严格保持一致，不得替换、改变或重新生成背景内容。柔和自然光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，像跟朋友分享意外发现一样说「{visit_hook}」，同时用手势指向身后的门店，表情带着一点好奇与惊喜，生动不做作。口型与台词同步。".to_string(),
                 ),
-                tts_copy_key: Some("visit_hook".to_string()),
+                tts_copy_key: None,
                 narrative_perspective: Some(
-                    "主角第一人称探店开场白，像带朋友逛店一样随口介绍这家店，语气轻松自然，不承诺效果、不写因果（禁用「全靠它才…」「保证」「绝对」等）".to_string(),
+                    "主角是到处踩点的小达人，第一人称对着镜头说话，语气是「路过发现一家值得探的店、带观众一起进去看」，轻松自然带一点筛选眼光和好奇，不承诺效果、不写因果（禁用「全靠它才…」「保证」「绝对」等）".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "今日探店".to_string(),
@@ -1385,22 +1443,24 @@ pub fn t8_store_visit_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("store_scene".to_string()),
                 narrative_perspective: Some(
-                    "延续①的第一人称探店视角，讲店内环境给人的真实感受（干净、明亮、布局），不夸张不承诺；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
+                    "小达人带观众一起看环境的口吻：像对着镜头说「你们看，店里挺干净」「一进来感觉挺温馨」，讲环境给人的第一印象（干净、布局、氛围），不夸张不承诺；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
                 ),
                 title_overlay: None,
             },
             TemplateSegment {
                 key: "store_service".to_string(),
-                title: "③ 服务体验（顾问讲解+产品）".to_string(),
+                title: "③ 服务体验（主角与顾问互动）".to_string(),
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
                 target_duration_secs: 5.0,
                 material_slots: vec![
                     tpl_photo_slot("G1", scene_photo),
                     // label 前缀「产品主体照」：与②类模板同组，采集页自动复用同一张
                     tpl_photo_slot("P1", product_photo),
+                    // H1 主角主体照：与①同组复用，保持主角形象全片一致
+                    tpl_photo_slot("H1", host_photo),
                     tpl_video_slot(
                         "V3",
-                        "服务体验视频（顾问讲解画面，可选：上传实拍优先；不上传则走 AI 生成）",
+                        "服务体验视频（主角与顾问互动画面，可选：上传实拍优先；不上传则走 AI 生成）",
                         3.5,
                         7.0,
                     ),
@@ -1412,11 +1472,12 @@ pub fn t8_store_visit_seed() -> ScriptTemplate {
                 copy_fields: vec![tpl_copy("store_service", "服务旁白", 24)],
                 prompt_template: Some(
                     // 同 T7③ 口径：TTS 画外音段，画面人物不得开口/口型
-                    "真实抖音风格生活短视频。 [@图1] 的门店室内环境，明亮整洁，白天自然光。一位亲切的专业顾问手里拿着 [@图2] 的 {product_name}，用手指点产品包装做示范、侧身向身旁的顾客自然比划，产品外观与 [@图2] 严格一致，顾客专注看着产品并点头。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
+                    // v1.1.0：主角形象引用 [@图3]，与①保持一致
+                    "真实抖音风格生活短视频。 [@图1] 的门店室内环境，明亮整洁，白天自然光。[@图3] 的主角站在柜台前，一位亲切的专业顾问手里拿着 [@图2] 的 {product_name}，用手指点产品包装做示范、侧身向主角自然比划，产品外观与 [@图2] 严格一致，主角专注看着产品并点头。主角面部形象与发型严格保持 [@图3] 参考照一致。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
                 ),
                 tts_copy_key: Some("store_service".to_string()),
                 narrative_perspective: Some(
-                    "仍是第一人称探店口吻：讲清店里有顾问当面讲解 {product_name} 怎么选、怎么用，还能上手体验，围绕卖点「{care_focus}」说真实感受，不承诺功效、不写因果；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
+                    "小达人第一人称带观众一起看的口吻：像对着镜头说「看，顾问正在讲…」「我让顾问教了下…」，体现达人主动提问、带观众一起体验的现场感，围绕卖点「{care_focus}」说真实感受，不承诺功效、不写因果；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "{product_name}｜{care_focus}".to_string(),
@@ -1433,7 +1494,7 @@ pub fn t8_store_visit_seed() -> ScriptTemplate {
                     tpl_photo_slot("E1", store_photo),
                     tpl_video_slot(
                         "V4",
-                        "门店环境视频（①④共用同一段实拍：门头/门店外景空镜，3.5~7秒）",
+                        "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）",
                         3.5,
                         7.0,
                     ),
@@ -1449,7 +1510,7 @@ pub fn t8_store_visit_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("cta_copy".to_string()),
                 narrative_perspective: Some(
-                    "全片唯一的号召段（第一人称画外音收尾）：按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的体验内容".to_string(),
+                    "小达人踩点完后的推荐收尾（第一人称画外音）：基于刚才的体验给出推荐（这家值得来/氛围不错/探完底了），再按事实字段 cta_type 指定的方式给出行动指引（到店咨询了解/私信客服了解/点击下方预约），用软性措辞，不用硬广词，不重复③已讲过的体验内容".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "{cta_type}".to_string(),
@@ -1462,6 +1523,8 @@ pub fn t8_store_visit_seed() -> ScriptTemplate {
 }
 
 /// T8 内置台词库：3 套（探店直击/环境种草/专业服务），第 1 套为默认套
+/// v1.1.1：visit_hook 切入角度「路过被吸引」+ 小达人踩点定位
+/// 主角是到处踩点的小达人，路过发现值得探的店，带观众一起进去看
 pub fn t8_copy_presets_seed() -> Vec<CopyPreset> {
     let tid = "t8_store_visit";
     vec![
@@ -1469,42 +1532,42 @@ pub fn t8_copy_presets_seed() -> Vec<CopyPreset> {
             tid,
             "t8_preset_visit_default",
             "探店直击·默认",
-            "开门见山带逛，节奏利落，适合本地引流",
+            "达人带观众踩点，邀请感强，节奏利落，适合本地引流",
             true,
             1,
             &[
-                ("visit_hook", "今天带大家逛这家店。"),
-                ("store_scene", "店里干净明亮，分区很清楚。"),
-                ("store_service", "顾问会讲清{product_name}怎么选、怎么用。"),
-                ("cta_copy", "想逛的朋友，{cta_type}就行。"),
+                ("visit_hook", "路过这家店，咱们进去看看。"),
+                ("store_scene", "你们看，店里挺干净，分区也清楚。"),
+                ("store_service", "看，顾问正在讲{product_name}怎么选、怎么用。"),
+                ("cta_copy", "这家值得来，想逛的{cta_type}就行。"),
             ],
         ),
         mk_copy_preset(
             tid,
             "t8_preset_visit_cozy",
             "环境种草·轻松逛",
-            "从环境氛围切入，适合生活方式类内容",
+            "达人筛选眼光，从氛围切入，适合生活方式类内容",
             false,
             2,
             &[
-                ("visit_hook", "发现一家挺舒服的店。"),
-                ("store_scene", "环境温馨，待着很放松。"),
-                ("store_service", "顾问会手把手教{product_name}的正确用法。"),
-                ("cta_copy", "感兴趣的话，{cta_type}了解一下。"),
+                ("visit_hook", "路过这家店，风格挺特别，来踩个点。"),
+                ("store_scene", "一进来感觉挺温馨，待着很放松。"),
+                ("store_service", "我让顾问教了下{product_name}的正确用法。"),
+                ("cta_copy", "氛围不错，喜欢的{cta_type}吧。"),
             ],
         ),
         mk_copy_preset(
             tid,
             "t8_preset_visit_pro",
             "专业服务·安心选",
-            "突出顾问耐心讲解，适合决策周期长的项目",
+            "达人探底专业店，突出顾问讲解，适合决策周期长的项目",
             false,
             3,
             &[
-                ("visit_hook", "今天来探这家美肤店。"),
-                ("store_scene", "店里整洁，顾问都很有耐心。"),
-                ("store_service", "先让顾问了解你的情况，再推荐{product_name}。"),
-                ("cta_copy", "有需要的姐妹，{cta_type}看看。"),
+                ("visit_hook", "路过这家美肤店，进来探探底。"),
+                ("store_scene", "你们看，店里整洁，顾问都挺耐心。"),
+                ("store_service", "我先让顾问了解下情况，再推荐{product_name}。"),
+                ("cta_copy", "探完底了，有需要的{cta_type}。"),
             ],
         ),
     ]

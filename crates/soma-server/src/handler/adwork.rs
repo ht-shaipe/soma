@@ -20,13 +20,13 @@ use actix_multipart::Multipart;
 use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
-    check_readiness, compliance_forbidden_note, count_copy_chars, find_compliance_violation,
-    normalize_group_label, render_copy_with_facts, render_prompt, transcode_image_to_jpeg,
-    validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback, ProjectMaterial,
-    ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED,
-    SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY, SEG_TYPE_AI_HOST,
-    SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT, STATUS_DONE,
-    STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
+    auto_clip_video_if_too_long, check_readiness, compliance_forbidden_note, count_copy_chars,
+    find_compliance_violation, normalize_group_label, render_copy_with_facts, render_prompt,
+    transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback,
+    ProjectMaterial, ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED,
+    SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
+    SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT,
+    STATUS_DONE, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
     VALIDATION_REJECT, VALIDATION_WARN,
 };
 use soma_core::{filter, models, utils};
@@ -625,12 +625,42 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
     };
     let file_path = dest_path.to_string_lossy().to_string();
 
+    // 视频：超长自动截取到 max_duration（2026-12-29：用户上传实拍常超 3.5~7 秒约束）
+    // ffmpeg -c copy 不重编码，秒级完成；截取失败不阻断，交由 validate reject 透出真实原因
+    let mut auto_clipped_note: Option<String> = None;
+    let validate_path = if slot_kind == SLOT_KIND_VIDEO {
+        if let Some(max_dur) = rules.max_duration_secs {
+            let p = file_path.clone();
+            match web::block(move || auto_clip_video_if_too_long(&p, max_dur)).await {
+                Ok(Ok((final_path, clipped, orig_dur))) => {
+                    if clipped {
+                        let orig = orig_dur.map(|d| (d * 10.0).round() / 10.0).unwrap_or(0.0);
+                        let clip_secs = max_dur.ceil() as u64;
+                        auto_clipped_note = Some(format!(
+                            "原视频约 {} 秒，已自动截取前 {} 秒",
+                            orig, clip_secs
+                        ));
+                        log::info!("视频自动截取：{} → 前{}秒", orig, clip_secs);
+                    }
+                    final_path
+                }
+                _ => file_path.clone(),
+            }
+        } else {
+            file_path.clone()
+        }
+    } else {
+        file_path.clone()
+    };
+    // 截取后 file_path 更新为实际文件路径（保存记录、同组复用都用这个）
+    let file_path = validate_path.clone();
+
     // 上传即验收：硬校验放阻塞线程池执行（ffprobe 同步探测不占 async worker，v3 §3.4）
-    let v_path = file_path.clone();
+    let v_path = validate_path.clone();
     let v_kind = slot_kind.clone();
     let v_rules = rules.clone();
     let v_name = original_name.clone();
-    let validation =
+    let mut validation =
         match web::block(move || validate_media(&v_path, &v_kind, &v_rules, &v_name)).await {
             Ok(v) => v,
             Err(e) => {
@@ -638,6 +668,14 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
                     .unwrap_or(HttpResponse::BadRequest().finish())
             }
         };
+    // 截取提示追加到 validation message（让用户看到"已截取"+ 校验结果）
+    if let Some(note) = &auto_clipped_note {
+        validation.message = if validation.message.is_empty() {
+            note.clone()
+        } else {
+            format!("{}；{}", note, validation.message)
+        };
+    }
 
     let record = ProjectMaterial {
         id: utils::get_uuid(),

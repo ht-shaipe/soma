@@ -355,7 +355,23 @@ function slotMaterials(slot: ShotlistSlot): ProjectMaterial[] {
     slot.segment_key,
     ...(slot.shared_with?.map((s) => s.segment_key) ?? []),
   ]
-  return materials.value.filter((m) => segs.includes(m.segment_key) && m.slot_code === slot.slot_code)
+  // 同组槽位合并后，auto_reuse 会在多个段各存一条记录指向同一文件，
+  // 按 file_path 去重：同一文件只显示一条，优先保留原始上传（reused_from 为空）的那条
+  const all = materials.value.filter(
+    (m) => segs.includes(m.segment_key) && m.slot_code === slot.slot_code,
+  )
+  const seen = new Map<string, ProjectMaterial>()
+  for (const m of all) {
+    const key = m.file_path
+    const prev = seen.get(key)
+    if (!prev) {
+      seen.set(key, m)
+    } else if (!m.reused_from && prev.reused_from) {
+      // 当前这条是原始上传、已存的是复用来的 → 用原始上传覆盖
+      seen.set(key, m)
+    }
+  }
+  return Array.from(seen.values())
 }
 
 function templateSlot(segmentKey: string, slotCode: string): MaterialSlot | undefined {

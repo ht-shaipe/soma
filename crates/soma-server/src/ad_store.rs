@@ -170,7 +170,7 @@ impl AdStore {
         // 2026-12-29 内容类型扩展第一批：T8 门店探访 / T9 产品介绍（首启插入，不改用户版本）
         let t8 = soma_core::workorder::t8_store_visit_seed();
         let t9 = soma_core::workorder::t9_product_intro_seed();
-        self.seed_template(&t8, None)?;
+        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1"]))?;
         self.seed_template(&t9, None)?;
         Ok(())
     }
@@ -1118,7 +1118,7 @@ mod tests {
         store.seed_builtin_templates().unwrap();
         assert_eq!(
             store.get_template("t8_store_visit").unwrap().unwrap().version,
-            "1.0.0"
+            "1.1.2"
         );
         let _ = std::fs::remove_file(&path);
     }
