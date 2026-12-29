@@ -37,8 +37,8 @@ impl AiVideoProvider for ViduVideo {
             image_url: params.image_url.clone(),
             image_urls: params.image_urls.clone(),
             size: None,
-            // Vidu 桥接约定：quality 承载分辨率（540p/720p/1080p）
-            quality: Some("1080p".to_string()),
+            // Vidu 桥接约定：quality 承载分辨率（540p/720p/1080p），未指定回落 540p（2026-12-29 默认降档省额度）
+            quality: Some(params.quality.clone().unwrap_or_else(|| "540p".into())),
             with_audio: Some(true),
             fps: None,
             duration: Some(params.duration as i32),

@@ -707,6 +707,7 @@
     "pendingUpload": "Pending upload",
     "reuseButton": "Reuse material from slot \"{slot}\"",
     "reusedTag": "Reused",
+    "sharedWith": "Also used in: ",
     "reusedFrom": "Reused from",
     "transcodedTag": "Converted",
     "noteButton": "Note / Help",
@@ -753,7 +754,7 @@
     "segReady": "Ready",
     "segFailed": "Failed",
     "copySection": "Copy",
-    "narrationCopy": "Voiceover copy (read-only)",
+    "narrationCopy": "Voiceover copy",
     "saveCopy": "Save copy",
     "copySaved": "Copy saved",
     "copySaveFailed": "Failed to save copy",
@@ -787,7 +788,7 @@
     "bindNoMaterial": "No usable material in this segment yet",
     "missingSlot": "Material missing. Please upload on the collect page.",
     "goCollect": "Go to collect page",
-    "narrationHint": "Voiceover will be generated via JianYing text-to-speech at composition (M3)",
+    "narrationHint": "Narration is read aloud via TTS at render; edit the text directly (auto-saved on blur) or click \"AI regenerate\"",
     "feedbackLink": "Copy issue? Report to ops",
     "feedbackTitle": "Copy fact issue",
     "feedbackSegLabel": "Segment",
@@ -796,7 +797,8 @@
     "feedbackPlaceholder": "Describe what's wrong, e.g. product name should be... / price is not 99 yuan",
     "feedbackEmpty": "Please describe the issue",
     "feedbackSent": "Submitted. Ops will follow up soon.",
-    "feedbackFailed": "Submit failed"
+    "feedbackFailed": "Submit failed",
+    "qualityLabel": "Gen Resolution"
   },
   "adRender": {
     "title": "Composition",

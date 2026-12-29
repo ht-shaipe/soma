@@ -64,9 +64,12 @@
               <span v-if="slot.segment_title" class="slot-seg">{{ slot.segment_title }}</span>
             </div>
             <div v-if="slotRulesTextOf(slot)" class="slot-rules">{{ slotRulesTextOf(slot) }}</div>
+            <div v-if="slot.shared_with && slot.shared_with.length > 0" class="slot-shared">
+              {{ $t('adWork.sharedWith') }}{{ slot.shared_with.map((s) => s.segment_title).join('、') }}
+            </div>
 
             <ul class="slot-materials">
-              <li v-for="m in materialsOf(slot.segment_key, slot.slot_code)" :key="m.id">
+              <li v-for="m in slotMaterials(slot)" :key="m.id">
                 <el-tag :type="validationTagType(m.validation.status)" size="small">
                   {{ validationLabel(m.validation.status) }}
                 </el-tag>
@@ -96,7 +99,7 @@
                   {{ m.validation.message }}
                 </div>
               </li>
-              <li v-if="materialsOf(slot.segment_key, slot.slot_code).length === 0" class="slot-empty">
+              <li v-if="slotMaterials(slot).length === 0" class="slot-empty">
                 <el-icon><UploadFilled /></el-icon>
                 <span>{{ $t('adWork.pendingUpload') }}</span>
               </li>
@@ -104,7 +107,7 @@
 
             <!-- 槽位复用：同内容槽位（如 H1/H3 同主播）一键带出已传素材，绑定引用而非重复上传（v3 §1.8-3） -->
             <el-button
-              v-if="slot.reusable_from && !slot.current && materialsOf(slot.segment_key, slot.slot_code).length === 0"
+              v-if="slot.reusable_from && !slot.current && slotMaterials(slot).length === 0"
               class="reuse-btn"
               type="primary"
               plain
@@ -314,6 +317,7 @@ function fallbackShotlist(): ShotlistItem[] {
           current: last
             ? { material_id: last.id, created_at: last.created_at, validation_status: last.validation.status }
             : null,
+          shared_with: null,
         }
       })
       return {
@@ -343,6 +347,15 @@ async function refreshDetail() {
 
 function materialsOf(segmentKey: string, slotCode: string) {
   return materials.value.filter((m) => m.segment_key === segmentKey && m.slot_code === slotCode)
+}
+
+/** 同组合并后：素材列表包含主槽位 + shared_with 共享段的素材 */
+function slotMaterials(slot: ShotlistSlot): ProjectMaterial[] {
+  const segs = [
+    slot.segment_key,
+    ...(slot.shared_with?.map((s) => s.segment_key) ?? []),
+  ]
+  return materials.value.filter((m) => segs.includes(m.segment_key) && m.slot_code === slot.slot_code)
 }
 
 function templateSlot(segmentKey: string, slotCode: string): MaterialSlot | undefined {
@@ -378,14 +391,42 @@ async function doUpload(segmentKey: string, slotCode: string, file: File) {
     } else {
       ElMessage.success('上传成功，校验通过')
     }
+    // 同组自动复用提示：一张产品主体照铺满多个段位，无需重复上传
+    const reused = res.auto_reused ?? []
+    if (reused.length > 0) {
+      ElMessage.info(`已自动复用到 ${reused.length} 个同类槽位（${reused.map((r) => r.slot_label).join('、')}）`)
+    }
     await refreshDetail()
   } catch (e) {
-    // 手机主路径：统一弱网提示，错误细节留在控制台
-    ElMessage.error(t('adWork.uploadFailWifi'))
+    // 优先透出服务端业务报错（如状态拦截、校验规则），真弱网/断网才用统一弱网提示
+    const msg = uploadServerErrMsg(e)
+    ElMessage.error(msg ?? t('adWork.uploadFailWifi'))
     console.warn('[adwork] upload failed:', e)
   } finally {
     uploading.value = ''
   }
+}
+
+/** 从上传异常中提取服务端业务消息；识别不出（真网络问题）返回 null */
+function uploadServerErrMsg(e: unknown): string | null {
+  const err = e as {
+    response?: { data?: { message?: string; msg?: string } }
+    message?: string
+    code?: string
+  }
+  // HTTP 4xx/5xx：错误体在 response.data
+  const respMsg = err?.response?.data?.message || err?.response?.data?.msg
+  if (respMsg) return respMsg
+  // HTTP 200 + 错误信封：拦截器已转为 Error(message)
+  if (
+    err instanceof Error &&
+    err.message &&
+    (err as { code?: string }).code !== 'ERR_NETWORK' &&
+    err.message !== 'Network Error'
+  ) {
+    return err.message
+  }
+  return null
 }
 
 async function removeMaterial(materialId: string) {
@@ -685,6 +726,12 @@ function validationLabel(status: string) {
 .slot-rules {
   font-size: 12px;
   color: var(--el-text-color-secondary);
+  margin-bottom: 8px;
+  line-height: 1.5;
+}
+.slot-shared {
+  font-size: 12px;
+  color: var(--el-color-primary);
   margin-bottom: 8px;
   line-height: 1.5;
 }

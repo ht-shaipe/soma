@@ -414,6 +414,44 @@ pub struct AdReview {
     pub created_at: String,
 }
 
+/// 发布状态：已发布
+pub const PUBLISH_STATUS_PUBLISHED: &str = "published";
+/// 发布状态：已下架
+pub const PUBLISH_STATUS_TAKEN_DOWN: &str = "taken_down";
+
+/// 发布记录（表 `ad_publishes`，v5.5 投放回流闭环）
+///
+/// accepted 之后的去向：记录成片发布到哪个渠道、平台外链、回流指标。
+/// 与 ad_cost_ledger 不同，本表允许 UPDATE（回流指标会随时间更新），
+/// 但每次状态变更（如 taken_down）应追加新行而非原地改 status——便于追溯渠道生命周期。
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct AdPublish {
+    pub id: String,
+    pub project_id: String,
+    /// 关联渲染批次（哪次成片发布的）
+    pub run_id: String,
+    /// 发布渠道：douyin / kuaishou / wechatmp / wxvideo / own_site / other
+    pub channel: String,
+    /// 平台侧视频 id（用于后续回流查询）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    /// 平台外链（可分享）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_url: Option<String>,
+    /// published | taken_down
+    pub status: String,
+    /// 发布时间（平台实际发布时间，人工填或回流同步）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_at: Option<String>,
+    /// 回流指标 JSON（views/likes/comments/shares/conversions…，随回流更新）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metrics_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remark: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
 /// 按标点把台词切成字幕短句（单条 ≤ `max_chars`，超长按字符硬切）
 ///
 /// 用于没有逐字时间轴的场景（TTS 只给总时长时按字数均摊）。

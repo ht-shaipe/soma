@@ -12,10 +12,28 @@
             <el-tag v-if="storyboard.aspect_ratio" size="small" effect="plain" class="ratio-tag">
               {{ t('adStoryboard.aspectLabel') }} {{ storyboard.aspect_ratio }}
             </el-tag>
+            <el-select
+              :model-value="videoQuality"
+              size="small"
+              class="quality-select"
+              :loading="changingQuality"
+              :aria-label="t('adStoryboard.qualityLabel')"
+              @change="onQualityChange"
+            >
+              <el-option
+                v-for="q in VIDEO_QUALITIES"
+                :key="q"
+                :label="`分辨率 ${q}`"
+                :value="q"
+              />
+            </el-select>
           </div>
         </template>
       </el-page-header>
       <div class="sb-header-actions">
+        <el-button plain :disabled="project?.status === 'accepted'" @click="openPresetDialog">
+          台词库
+        </el-button>
         <el-button
           type="primary"
           :loading="checkingCompose"
@@ -135,6 +153,71 @@
           </li>
         </ul>
       </div>
+
+      <!-- v5.6：投放记录（成片成功后登记渠道与回流指标） -->
+      <div v-if="render?.status === 'success'" class="publish-block">
+        <div class="block-title-row">
+          <span class="block-title">投放记录</span>
+          <el-button
+            type="primary"
+            size="small"
+            plain
+            :loading="creatingPublish"
+            @click="openPublishDialog"
+          >
+            记录发布
+          </el-button>
+        </div>
+        <el-empty
+          v-if="publishes.length === 0"
+          description="暂无投放记录，成片发布后点「记录发布」登记渠道与回流"
+          :image-size="56"
+        />
+        <ul v-else class="publish-list">
+          <li v-for="p in publishes" :key="p.id" class="publish-item">
+            <div class="publish-head">
+              <el-tag size="small" type="primary">{{ channelLabel(p.channel) }}</el-tag>
+              <el-tag
+                size="small"
+                :type="p.status === 'published' ? 'success' : 'info'"
+                effect="plain"
+              >
+                {{ p.status === 'published' ? '已发布' : '已下架' }}
+              </el-tag>
+              <span class="publish-time">{{ p.published_at || p.created_at }}</span>
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="updatingPublish === p.id"
+                @click="openMetricsDialog(p)"
+              >
+                回填指标
+              </el-button>
+            </div>
+            <div v-if="p.publish_url" class="publish-url">
+              <a :href="p.publish_url" target="_blank" rel="noopener">{{ p.publish_url }}</a>
+            </div>
+            <div v-if="p.metrics_json" class="publish-metrics">{{ formatMetrics(p.metrics_json) }}</div>
+            <div v-if="p.remark" class="publish-remark">{{ p.remark }}</div>
+          </li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- v5.6：成本账单（全工单累计消耗，不依赖成片） -->
+    <div v-if="showCostSummary" class="cost-block">
+      <div class="block-title-row">
+        <span class="block-title">成本账单</span>
+        <el-tag type="warning" size="small">累计 {{ costSummary?.total_cost ?? 0 }} 积分</el-tag>
+      </div>
+      <ul class="cost-list">
+        <li v-for="it in costSummary?.items ?? []" :key="it.item" class="cost-item">
+          <span class="cost-name">{{ costItemLabel(it.item) }}</span>
+          <span class="cost-qty">×{{ it.quantity }}</span>
+          <span class="cost-total">{{ it.total_cost }} 积分</span>
+        </li>
+      </ul>
     </div>
 
     <!-- 开始合成确认：预检查 + 成本闸门 -->
@@ -194,7 +277,7 @@
             </div>
           </template>
 
-          <!-- 文案区：每个 copy 一行（narration_over_live 只读） -->
+          <!-- 文案区：每个 copy 一行（旁白段同样可编辑——TTS 在合成时朗读修改后的文本） -->
           <div v-if="seg.copies.length > 0" class="copy-block">
             <div class="block-title-row">
               <span class="block-title">
@@ -205,7 +288,7 @@
                 }}
               </span>
               <el-button
-                v-if="seg.seg_type !== 'narration_over_live' && segHasCopyChanges(seg)"
+                v-if="segHasCopyChanges(seg)"
                 type="primary"
                 size="small"
                 plain
@@ -218,61 +301,62 @@
               </el-button>
             </div>
 
-            <!-- 旁白只读展示 -->
-            <template v-if="seg.seg_type === 'narration_over_live'">
-              <div v-for="c in seg.copies" :key="c.key" class="copy-readonly">
-                <div class="copy-label">{{ c.label }}</div>
-                <div class="copy-text">{{ c.value || t('adWork.pendingCopy') }}</div>
-              </div>
-              <el-alert
-                class="narration-hint"
-                type="info"
-                :closable="false"
-                show-icon
-                :title="t('adStoryboard.narrationHint')"
+            <!-- 统一可编辑：旁白段与台词段同一套编辑体验（失焦自动保存，服务端标记 manual 防 AI 覆盖） -->
+            <div v-for="c in seg.copies" :key="c.key" class="copy-row">
+              <span class="copy-label">{{ c.label }}</span>
+              <el-input
+                v-model="copyEdits[c.key]"
+                type="textarea"
+                :autosize="{ minRows: 2, maxRows: 8 }"
+                :disabled="isGenerating(seg)"
+                :aria-label="`${seg.title} ${c.label}`"
+                @blur="onCopyBlur(seg)"
               />
-            </template>
-
-            <!-- 可编辑文案 -->
-            <template v-else>
-              <div v-for="c in seg.copies" :key="c.key" class="copy-row">
-                <span class="copy-label">{{ c.label }}</span>
-                <el-input
-                  v-model="copyEdits[c.key]"
-                  type="textarea"
-                  :autosize="{ minRows: 2, maxRows: 8 }"
-                  :disabled="isGenerating(seg)"
-                  :aria-label="`${seg.title} ${c.label}`"
-                  @blur="onCopyBlur(seg)"
-                />
-                <span class="copy-count" :class="{ 'copy-count-over': isCopyOver(c) }">
-                  {{ copyChars(c.key, c.chars) }}/{{ c.char_budget ?? '—' }}
-                </span>
-              </div>
-              <!-- v4.1：AI 生成台词（只出文字不动视频；不满意可反复点） -->
-              <div class="copy-ai-row">
-                <el-button
-                  link
-                  type="primary"
-                  size="small"
-                  :loading="genCopySeg === seg.key"
-                  :aria-label="`${seg.title} AI 生成台词`"
-                  @click="aiCopyOne(seg)"
-                >
-                  {{ (seg.copies.some((c) => (copyEdits[c.key] ?? c.value).trim()) ? 'AI 重写台词' : 'AI 生成台词') }}
-                </el-button>
-                <span class="copy-ai-tip">先定台词，再点「AI 生成」出视频</span>
-              </div>
-              <!-- v4.1：台词已改、视频还是旧台词生成的（口播会与字幕对不上） -->
-              <el-alert
-                v-if="isCopyStale(seg)"
-                class="copy-stale"
-                type="warning"
-                :closable="false"
-                show-icon
-                title="台词已修改，当前视频还是旧台词生成的口播——请点「重新生成」更新该段视频"
-              />
-            </template>
+              <span class="copy-count" :class="{ 'copy-count-over': isCopyOver(c) }">
+                {{ copyChars(c.key, c.chars) }}/{{ c.char_budget ?? '—' }}
+              </span>
+            </div>
+            <!-- v4.1：AI 生成台词（只出文字不动视频；不满意可反复点）；旁白段同一入口 -->
+            <div class="copy-ai-row">
+              <el-button
+                link
+                type="primary"
+                size="small"
+                :loading="genCopySeg === seg.key"
+                :aria-label="`${seg.title} AI 生成台词`"
+                @click="aiCopyOne(seg)"
+              >
+                {{
+                  seg.seg_type === 'narration_over_live'
+                    ? (seg.copies.some((c) => (copyEdits[c.key] ?? c.value).trim()) ? 'AI 重写旁白' : 'AI 生成旁白')
+                    : (seg.copies.some((c) => (copyEdits[c.key] ?? c.value).trim()) ? 'AI 重写台词' : 'AI 生成台词')
+                }}
+              </el-button>
+              <span class="copy-ai-tip">
+                {{
+                  seg.seg_type === 'narration_over_live'
+                    ? '旁白合成时以 TTS 朗读，可直接改字，改完重新合成'
+                    : '先定台词，再点「AI 生成」出视频'
+                }}
+              </span>
+            </div>
+            <el-alert
+              v-if="seg.seg_type === 'narration_over_live'"
+              class="narration-hint"
+              type="info"
+              :closable="false"
+              show-icon
+              :title="t('adStoryboard.narrationHint')"
+            />
+            <!-- v4.1：台词已改、视频还是旧台词生成的（口播会与字幕对不上）；旁白段 TTS 每次合成重读，无此问题 -->
+            <el-alert
+              v-if="seg.seg_type !== 'narration_over_live' && isCopyStale(seg)"
+              class="copy-stale"
+              type="warning"
+              :closable="false"
+              show-icon
+              title="台词已修改，当前视频还是旧台词生成的口播——请点「重新生成」更新该段视频"
+            />
           </div>
 
           <!-- AI 生成区（ai_host 段 + 带提示词的双轨旁白段）：提示词 + 生成/成片 -->
@@ -376,12 +460,12 @@
             </div>
           </div>
 
-          <!-- 实拍段槽位区（live / narration_over_live） -->
-          <div v-if="seg.seg_type !== 'ai_host' && seg.slots.length > 0" class="slot-block">
+          <!-- 槽位区：实拍段传实拍视频；AI 段传参考照（v1.4 起 ai_host 段带主体/产品/场景参考照槽位） -->
+          <div v-if="seg.slots.length > 0" class="slot-block">
             <div class="block-title-row">
               <span class="block-title">{{ t('adStoryboard.slotsSection') }}</span>
               <el-button
-                v-if="segHasMaterial(seg) && !seg.record?.material_id"
+                v-if="seg.seg_type !== 'ai_host' && segHasMaterial(seg) && !seg.record?.material_id"
                 type="primary"
                 size="small"
                 plain
@@ -511,6 +595,109 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- v5.6：记录发布（渠道 + 外链 + 备注） -->
+    <el-dialog v-model="publishDialogVisible" title="记录发布" width="480px">
+      <el-form label-width="90px">
+        <el-form-item label="发布渠道" required>
+          <el-select v-model="publishForm.channel" style="width: 100%" placeholder="选择渠道">
+            <el-option
+              v-for="c in PUBLISH_CHANNELS"
+              :key="c.value"
+              :label="c.label"
+              :value="c.value"
+            />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="外部 ID">
+          <el-input v-model="publishForm.external_id" placeholder="平台侧视频 id（选填，便于回流查询）" />
+        </el-form-item>
+        <el-form-item label="发布链接">
+          <el-input v-model="publishForm.publish_url" placeholder="https://..." />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="publishForm.remark" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="publishDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="creatingPublish" @click="doCreatePublish">确认登记</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- v5.6：回填回流指标（views/likes/comments/shares/conversions） -->
+    <el-dialog v-model="metricsDialogVisible" title="回填投放指标" width="480px">
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        title="指标随回流更新可多次回填，将覆盖上次的值"
+        style="margin-bottom: 12px"
+      />
+      <el-form label-width="90px">
+        <el-form-item label="播放量">
+          <el-input-number v-model="metricsForm.views" :min="0" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="点赞">
+          <el-input-number v-model="metricsForm.likes" :min="0" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="评论">
+          <el-input-number v-model="metricsForm.comments" :min="0" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="分享">
+          <el-input-number v-model="metricsForm.shares" :min="0" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="转化">
+          <el-input-number v-model="metricsForm.conversions" :min="0" controls-position="right" />
+        </el-form-item>
+        <el-form-item label="备注">
+          <el-input v-model="metricsForm.remark" type="textarea" :rows="2" placeholder="选填" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="metricsDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="updatingPublish !== ''" @click="doUpdatePublish">确认回填</el-button>
+      </template>
+    </el-dialog>
+    <!-- 2026-12-29：台词库选择（模板级预设台词，套用整单覆盖） -->
+    <el-dialog v-model="presetDialogVisible" title="台词库" width="660px" destroy-on-close>
+      <el-empty
+        v-if="presetList.length === 0"
+        description="该模板还没有台词库，请到工作单页「台词库管理」添加"
+      />
+      <div v-else class="preset-list">
+        <div v-for="p in presetList" :key="p.id" class="preset-card">
+          <div class="preset-head">
+            <span class="preset-name">{{ p.name }}</span>
+            <el-tag v-if="p.is_default" size="small" type="success">默认</el-tag>
+            <span class="preset-note">{{ p.note }}</span>
+            <el-button
+              type="primary"
+              size="small"
+              :loading="applyingPreset === p.id"
+              @click="applyPreset(p)"
+            >
+              套用这套
+            </el-button>
+          </div>
+          <div class="preset-lines">
+            <div v-for="c in allCopyFields" :key="c.key" class="preset-line">
+              <span class="preset-line-label">{{ c.label }}</span>
+              <span class="preset-line-text">{{ p.values[c.key] || '—' }}</span>
+              <span
+                class="preset-line-count"
+                :class="{
+                  'copy-count-over':
+                    !!c.char_budget && countChars(p.values[c.key] ?? '') > c.char_budget,
+                }"
+              >
+                {{ countChars(p.values[c.key] ?? '') }}/{{ c.char_budget ?? '—' }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-dialog>
   </div>
 </template>
 
@@ -518,27 +705,36 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, Picture } from '@element-plus/icons-vue'
 import {
+  applyCopyPreset,
   approveMaterial,
+  channelLabel,
+  createPublish,
   generateSegment,
   generateSegmentCopy,
   getRender,
   getStoryboard,
   listRenders,
   materialFileUrl,
+  PUBLISH_CHANNELS,
   renderPrecheck,
   startRender,
   submitFeedback,
   submitReview,
   updateFacts,
+  updatePublish,
   updateStoryboard,
+  updateVideoQuality,
+  type AdPublish,
   type AdRender,
   type AdReview,
+  type CostSummary,
   type QcReport,
   type RenderPrecheck,
   type StoryboardDetail,
+  type StoryboardPreset,
   type StoryboardSegmentView,
   type StoryboardSlot,
 } from '@/api/adwork'
@@ -556,11 +752,29 @@ const storyboard = computed(
   () =>
     detail.value?.storyboard ?? {
       aspect_ratio: '',
+      video_quality: '540p',
       segments: [],
       blockers: [],
       warnings: [],
     }
 )
+/** Vidu 分辨率档位（默认 540p 省额度 / 成片可升 1080p） */
+const VIDEO_QUALITIES = ['540p', '720p', '1080p'] as const
+const videoQuality = computed(() => storyboard.value.video_quality ?? '540p')
+const changingQuality = ref(false)
+async function onQualityChange(q: string) {
+  if (!projectId.value) return
+  changingQuality.value = true
+  try {
+    await updateVideoQuality(projectId.value, q)
+    if (detail.value) detail.value.storyboard.video_quality = q
+    ElMessage.success(`生成分辨率已切换为 ${q}，新生成的段将使用该档位`)
+  } catch (e) {
+    ElMessage.error(`分辨率设置失败：${(e as Error).message}`)
+  } finally {
+    changingQuality.value = false
+  }
+}
 const segments = computed(() => storyboard.value.segments ?? [])
 const blockers = computed(() => storyboard.value.blockers ?? [])
 const warnings = computed(() => storyboard.value.warnings ?? [])
@@ -800,6 +1014,60 @@ async function aiCopyOne(seg: StoryboardSegmentView) {
     ElMessage.error(`台词生成失败：${(e as Error).message}`)
   } finally {
     genCopySeg.value = ''
+  }
+}
+
+/** 2026-12-29：台词库（模板级预设台词，values 已按当前事实字段渲染占位符） */
+const presetDialogVisible = ref(false)
+const applyingPreset = ref('')
+const presetList = computed(() => detail.value?.presets ?? [])
+/** 整单台词字段清单（跨段去重，带字数预算）——台词库预览按此顺序展示 */
+const allCopyFields = computed(() => {
+  const seen = new Set<string>()
+  const list: { key: string; label: string; char_budget?: number | null }[] = []
+  for (const seg of segments.value) {
+    for (const c of seg.copies) {
+      if (seen.has(c.key)) continue
+      seen.add(c.key)
+      list.push({ key: c.key, label: c.label, char_budget: c.char_budget })
+    }
+  }
+  return list
+})
+
+function openPresetDialog() {
+  if (presetList.value.length === 0) {
+    ElMessage.info('该模板还没有台词库，请到工作单页「台词库管理」添加')
+    return
+  }
+  presetDialogVisible.value = true
+}
+
+/** 套用台词库：整单覆盖当前台词（手写修改会被覆盖，先确认） */
+async function applyPreset(p: StoryboardPreset) {
+  if (!projectId.value) return
+  try {
+    await ElMessageBox.confirm(
+      `将用台词库「${p.name}」覆盖当前工作单的全部台词（手写修改会被覆盖），继续？`,
+      '套用台词库',
+      { type: 'warning', confirmButtonText: '套用', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  applyingPreset.value = p.id
+  try {
+    const res = await applyCopyPreset(projectId.value, p.id)
+    if (res.project && detail.value) detail.value.project = res.project
+    // 套用即整单重写：清掉本地未保存的文案编辑副本，重新从服务端拉基线
+    copyEdits.value = {}
+    await refreshSilent()
+    presetDialogVisible.value = false
+    ElMessage.success(`已套用「${p.name}」（${res.applied} 条台词）`)
+  } catch (e) {
+    ElMessage.error(`套用失败：${(e as Error).message}`)
+  } finally {
+    applyingPreset.value = ''
   }
 }
 
@@ -1150,6 +1418,147 @@ async function doReview(decision: 'accept' | 'reject') {
   }
 }
 
+// ===== v5.6：成本账单与投放记录 =====
+const costSummary = computed<CostSummary | null>(() => detail.value?.cost_summary ?? null)
+/** 发布记录从 storyboard_get 一并返回（createPublish/updatePublish 后 refreshSilent 刷新） */
+const publishes = computed<AdPublish[]>(() => detail.value?.publishes ?? [])
+const showCostSummary = computed(
+  () => costSummary.value != null && (costSummary.value.total_cost > 0 || costSummary.value.items.length > 0)
+)
+
+/** 消耗项 code → 中文名 */
+function costItemLabel(item: string): string {
+  const map: Record<string, string> = {
+    vidu_segment: 'AI 段生成',
+    llm_copy: '台词生成',
+  }
+  return map[item] ?? item
+}
+
+/** 发布/回填后静默刷新 detail（publishes computed 自动跟随） */
+async function refreshPublishes() {
+  await refreshSilent()
+}
+
+// 发布登记 dialog
+const publishDialogVisible = ref(false)
+const creatingPublish = ref(false)
+const publishForm = reactive({
+  channel: 'douyin',
+  external_id: '',
+  publish_url: '',
+  remark: '',
+})
+
+function openPublishDialog() {
+  publishForm.channel = 'douyin'
+  publishForm.external_id = ''
+  publishForm.publish_url = ''
+  publishForm.remark = ''
+  publishDialogVisible.value = true
+}
+
+async function doCreatePublish() {
+  if (!render.value) return
+  creatingPublish.value = true
+  try {
+    await createPublish({
+      project_id: projectId.value,
+      run_id: render.value.id,
+      channel: publishForm.channel,
+      external_id: publishForm.external_id || undefined,
+      publish_url: publishForm.publish_url || undefined,
+      remark: publishForm.remark || undefined,
+    })
+    publishDialogVisible.value = false
+    ElMessage.success('发布已登记')
+    await refreshPublishes()
+  } catch (e) {
+    ElMessage.error(`登记失败：${(e as Error).message}`)
+  } finally {
+    creatingPublish.value = false
+  }
+}
+
+// 回流指标回填 dialog
+const metricsDialogVisible = ref(false)
+const updatingPublish = ref('')
+const metricsTarget = ref<AdPublish | null>(null)
+const metricsForm = reactive({
+  views: 0,
+  likes: 0,
+  comments: 0,
+  shares: 0,
+  conversions: 0,
+  remark: '',
+})
+
+function openMetricsDialog(p: AdPublish) {
+  metricsTarget.value = p
+  // 回填已有值
+  metricsForm.views = 0
+  metricsForm.likes = 0
+  metricsForm.comments = 0
+  metricsForm.shares = 0
+  metricsForm.conversions = 0
+  if (p.metrics_json) {
+    try {
+      const m = JSON.parse(p.metrics_json)
+      metricsForm.views = Number(m.views) || 0
+      metricsForm.likes = Number(m.likes) || 0
+      metricsForm.comments = Number(m.comments) || 0
+      metricsForm.shares = Number(m.shares) || 0
+      metricsForm.conversions = Number(m.conversions) || 0
+    } catch {
+      // 旧指标非 JSON 则忽略
+    }
+  }
+  metricsForm.remark = p.remark ?? ''
+  metricsDialogVisible.value = true
+}
+
+async function doUpdatePublish() {
+  if (!metricsTarget.value) return
+  updatingPublish.value = metricsTarget.value.id
+  try {
+    const metricsJson = JSON.stringify({
+      views: metricsForm.views,
+      likes: metricsForm.likes,
+      comments: metricsForm.comments,
+      shares: metricsForm.shares,
+      conversions: metricsForm.conversions,
+    })
+    await updatePublish({
+      id: metricsTarget.value.id,
+      metrics_json: metricsJson,
+      remark: metricsForm.remark || undefined,
+    })
+    metricsDialogVisible.value = false
+    ElMessage.success('指标已回填')
+    await refreshPublishes()
+  } catch (e) {
+    ElMessage.error(`回填失败：${(e as Error).message}`)
+  } finally {
+    updatingPublish.value = ''
+  }
+}
+
+/** 指标 JSON → 人话摘要 */
+function formatMetrics(json: string): string {
+  try {
+    const m = JSON.parse(json)
+    const parts: string[] = []
+    if (m.views != null) parts.push(`播放 ${m.views}`)
+    if (m.likes != null) parts.push(`赞 ${m.likes}`)
+    if (m.comments != null) parts.push(`评 ${m.comments}`)
+    if (m.shares != null) parts.push(`转 ${m.shares}`)
+    if (m.conversions != null) parts.push(`转化 ${m.conversions}`)
+    return parts.length > 0 ? parts.join(' · ') : json
+  } catch {
+    return json
+  }
+}
+
 </script>
 
 <style scoped>
@@ -1191,6 +1600,10 @@ async function doReview(decision: 'accept' | 'reject') {
   white-space: nowrap;
 }
 .ratio-tag {
+  flex-shrink: 0;
+}
+.quality-select {
+  width: 130px;
   flex-shrink: 0;
 }
 .compose-wrap {
@@ -1259,6 +1672,65 @@ async function doReview(decision: 'accept' | 'reject') {
 }
 
 /* 文案区 */
+/* 2026-12-29：台词库弹窗 */
+.preset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 62vh;
+  overflow: auto;
+}
+.preset-card {
+  border: 1px solid var(--el-border-color);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--el-fill-color-lighter);
+}
+.preset-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.preset-name {
+  font-weight: 600;
+  font-size: 14px;
+}
+.preset-note {
+  flex: 1;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.preset-line {
+  display: grid;
+  grid-template-columns: 110px 1fr auto;
+  gap: 8px;
+  align-items: start;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.preset-line-label {
+  color: var(--el-text-color-secondary);
+  word-break: break-all;
+}
+.preset-line-text {
+  color: var(--el-text-color-primary);
+  word-break: break-word;
+}
+.preset-line-count {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
 .copy-block {
   margin-bottom: 16px;
 }
@@ -1705,5 +2177,98 @@ async function doReview(decision: 'accept' | 'reject') {
     flex-direction: column;
     gap: 0;
   }
+}
+
+/* ===== v5.6：投放记录 + 成本账单 ===== */
+.publish-block {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.publish-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.publish-item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+
+.publish-item:last-child {
+  border-bottom: none;
+}
+
+.publish-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.publish-time {
+  margin-left: auto;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.publish-url a {
+  color: var(--el-color-primary);
+  font-size: 13px;
+  word-break: break-all;
+}
+
+.publish-metrics {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  font-variant-numeric: tabular-nums;
+}
+
+.publish-remark {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.cost-block {
+  margin: 16px 0 20px;
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+
+.cost-list {
+  margin: 0;
+  padding-left: 0;
+  list-style: none;
+}
+
+.cost-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+  font-size: 13px;
+}
+
+.cost-name {
+  flex: 1;
+  color: var(--el-text-color-regular);
+}
+
+.cost-qty {
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.cost-total {
+  font-weight: 600;
+  color: var(--el-color-warning);
+  font-variant-numeric: tabular-nums;
 }
 </style>

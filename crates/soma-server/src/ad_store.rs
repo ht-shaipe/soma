@@ -5,9 +5,10 @@
 //! - ad_projects   采集工作单实例
 //! - ad_materials  上传素材记录
 use lazy_static::lazy_static;
-use soma_core::render::AdRender;
+use soma_core::render::{AdPublish, AdRender};
 use soma_core::workorder::{
-    AdProject, AdSegment, ProjectMaterial, ScriptTemplate, STATUS_READY, VALIDATION_REJECT,
+    AdProject, AdSegment, CopyPreset, ProjectMaterial, ScriptTemplate, STATUS_ACCEPTED, STATUS_READY,
+    VALIDATION_REJECT,
 };
 use std::sync::Mutex;
 
@@ -34,6 +35,9 @@ pub fn init_ad_store(db_path: &str) {
         Ok(store) => {
             if let Err(e) = store.seed_builtin_templates() {
                 log::error!("内置模板播种失败: {}", e);
+            }
+            if let Err(e) = store.seed_builtin_copy_presets() {
+                log::error!("内置台词库播种失败: {}", e);
             }
             log::info!("广告工作单存储已初始化: {}", db_path);
             *lock_store() = Some(store);
@@ -103,7 +107,40 @@ impl AdStore {
                 data TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_ad_reviews_project ON ad_reviews(project_id);",
+            CREATE INDEX IF NOT EXISTS idx_ad_reviews_project ON ad_reviews(project_id);
+            CREATE TABLE IF NOT EXISTS ad_cost_ledger (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                run_id TEXT,
+                segment_key TEXT,
+                item TEXT NOT NULL,
+                quantity INTEGER NOT NULL DEFAULT 1,
+                unit_cost INTEGER NOT NULL DEFAULT 0,
+                total_cost INTEGER NOT NULL DEFAULT 0,
+                detail TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_cost_ledger_project ON ad_cost_ledger(project_id);
+            CREATE INDEX IF NOT EXISTS idx_ad_cost_ledger_created ON ad_cost_ledger(created_at);
+            CREATE TABLE IF NOT EXISTS ad_publishes (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                run_id TEXT NOT NULL,
+                channel TEXT NOT NULL,
+                status TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_publishes_project ON ad_publishes(project_id);
+            CREATE TABLE IF NOT EXISTS ad_copy_presets (
+                id TEXT PRIMARY KEY,
+                template_id TEXT NOT NULL,
+                data TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_copy_presets_template ON ad_copy_presets(template_id);",
         )
         .map_err(|e| format!("SQLite 建表失败: {}", e))?;
         Ok(Self {
@@ -120,8 +157,21 @@ impl AdStore {
         let t1 = soma_core::workorder::t1_product_ad_seed();
         let t7 = soma_core::workorder::t7_store_traffic_seed();
         self.seed_template(&t1, Some(&["1.0.0"]))?;
-        // T7 v1.3.0（2026-12-27）：③④ 段双轨化（Vidu 生成优先/实拍可选），未改动的旧版随代码升级
-        self.seed_template(&t7, Some(&["1.0.0", "1.1.0", "1.2.0"]))?;
+        // T7 v1.4.12（2026-12-29）：全段一致性审计修复——②背景服从[@图1]（去硬编码白台面/瓶群）；
+        // ②③④统一主角第一人称自述；③花字去号召化、④补 {cta_type} 花字（号召唯一归属）
+        // T7 v1.4.13（2026-12-29）：台词库评审整改——①叙事视角去因果化改体验式表述
+        self.seed_template(
+            &t7,
+            Some(&[
+                "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4",
+                "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12",
+            ]),
+        )?;
+        // 2026-12-29 内容类型扩展第一批：T8 门店探访 / T9 产品介绍（首启插入，不改用户版本）
+        let t8 = soma_core::workorder::t8_store_visit_seed();
+        let t9 = soma_core::workorder::t9_product_intro_seed();
+        self.seed_template(&t8, None)?;
+        self.seed_template(&t9, None)?;
         Ok(())
     }
 
@@ -182,6 +232,32 @@ impl AdStore {
         Ok(())
     }
 
+    /// 播种内置台词库（2026-12-29，多模板版）：按模板分组，每个模板当前没有任何台词库时才播
+    /// （保护后台增删改），已有数据（哪怕用户改过/删过）不覆盖也不补播
+    fn seed_builtin_copy_presets(&self) -> Result<(), String> {
+        let presets = soma_core::workorder::builtin_copy_presets_seed();
+        // 按 template_id 分组（BTreeMap 保证播种日志顺序稳定）
+        let mut by_template: std::collections::BTreeMap<String, Vec<CopyPreset>> =
+            std::collections::BTreeMap::new();
+        for p in presets {
+            by_template.entry(p.template_id.clone()).or_default().push(p);
+        }
+        for (template_id, list) in by_template {
+            if !self.list_copy_presets(&template_id)?.is_empty() {
+                continue;
+            }
+            for p in &list {
+                self.save_copy_preset(p)?;
+            }
+            log::info!(
+                "内置台词库已播种：{} 套（模板 {}）",
+                list.len(),
+                template_id
+            );
+        }
+        Ok(())
+    }
+
     fn with_conn<T>(
         &self,
         f: impl FnOnce(&rusqlite::Connection) -> Result<T, String>,
@@ -228,6 +304,132 @@ impl AdStore {
                     other => Err(other.to_string()),
                 })?;
             Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+        })
+    }
+
+    // ===== 台词库（2026-12-29）=====
+
+    /// 列台词库：按模板过滤（template_id 为空则返回全部），sort_order 升序
+    pub fn list_copy_presets(&self, template_id: &str) -> Result<Vec<CopyPreset>, String> {
+        let mut list = self.with_conn(|conn| {
+            let (sql, params): (&str, Vec<String>) = if template_id.is_empty() {
+                ("SELECT data FROM ad_copy_presets", vec![])
+            } else {
+                (
+                    "SELECT data FROM ad_copy_presets WHERE template_id = ?1",
+                    vec![template_id.to_string()],
+                )
+            };
+            let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+            let rows = if params.is_empty() {
+                stmt.query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|r| r.ok())
+                    .collect::<Vec<_>>()
+            } else {
+                stmt.query_map(rusqlite::params![params[0]], |row| row.get::<_, String>(0))
+                    .map_err(|e| e.to_string())?
+                    .filter_map(|r| r.ok())
+                    .collect::<Vec<_>>()
+            };
+            let mut v = Vec::new();
+            for data in rows {
+                match serde_json::from_str::<CopyPreset>(&data) {
+                    Ok(p) => v.push(p),
+                    Err(e) => log::error!("台词库反序列化失败: {}", e),
+                }
+            }
+            Ok(v)
+        })?;
+        list.sort_by(|a, b| {
+            (a.sort_order, &a.created_at, &a.id).cmp(&(b.sort_order, &b.created_at, &b.id))
+        });
+        Ok(list)
+    }
+
+    pub fn get_copy_preset(&self, id: &str) -> Result<Option<CopyPreset>, String> {
+        self.with_conn(|conn| {
+            let data: Option<String> = conn
+                .query_row(
+                    "SELECT data FROM ad_copy_presets WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+        })
+    }
+
+    /// 保存台词库（新增/更新）：同模板默认套互斥——设 is_default 时清掉其他套的默认标记
+    pub fn save_copy_preset(&self, p: &CopyPreset) -> Result<CopyPreset, String> {
+        let mut saved = p.clone();
+        let now = now_iso();
+        if saved.created_at.is_empty() {
+            saved.created_at = now.clone();
+        }
+        saved.updated_at = now.clone();
+        let data = serde_json::to_string(&saved).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            if saved.is_default {
+                let others: Vec<(String, String)> = {
+                    let mut stmt = conn
+                        .prepare(
+                            "SELECT id, data FROM ad_copy_presets WHERE template_id = ?1 AND id != ?2",
+                        )
+                        .map_err(|e| e.to_string())?;
+                    let rows = stmt
+                        .query_map(rusqlite::params![saved.template_id, saved.id], |row| {
+                            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                        })
+                        .map_err(|e| e.to_string())?;
+                    rows.filter_map(|r| r.ok()).collect()
+                };
+                for (oid, odata) in others {
+                    if let Ok(mut other) = serde_json::from_str::<CopyPreset>(&odata) {
+                        if other.is_default {
+                            other.is_default = false;
+                            other.updated_at = now.clone();
+                            let d = serde_json::to_string(&other).map_err(|e| e.to_string())?;
+                            conn.execute(
+                                "UPDATE ad_copy_presets SET data = ?1, updated_at = ?2 WHERE id = ?3",
+                                rusqlite::params![d, now, oid],
+                            )
+                            .map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+            }
+            conn.execute(
+                "INSERT INTO ad_copy_presets (id, template_id, data, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT(id) DO UPDATE SET template_id = ?2, data = ?3, updated_at = ?5",
+                rusqlite::params![
+                    saved.id,
+                    saved.template_id,
+                    data,
+                    saved.created_at,
+                    saved.updated_at
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })?;
+        Ok(saved)
+    }
+
+    pub fn delete_copy_preset(&self, id: &str) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let n = conn
+                .execute(
+                    "DELETE FROM ad_copy_presets WHERE id = ?1",
+                    rusqlite::params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(n > 0)
         })
     }
 
@@ -586,15 +788,178 @@ impl AdStore {
             Ok(list)
         })
     }
+
+    // ===== 成本流水账（SaaS 记账底座，只增不改） =====
+    //
+    // 设计约定：账本是 append-only 流水，不做 UPDATE/DELETE——对账以追加冲正实现。
+    // 单位统一为"积分"（Vidu 口径 = ad_ai_credit_per_segment 配置值）；
+    // LLM/TTS 等非积分消耗记 quantity、unit_cost=0，明细放 detail JSON（token 计量未接入）。
+
+    /// 记一笔消耗流水
+    pub fn insert_cost_ledger(
+        &self,
+        project_id: &str,
+        run_id: Option<&str>,
+        segment_key: Option<&str>,
+        item: &str,
+        quantity: i64,
+        unit_cost: i64,
+        detail: &serde_json::Value,
+    ) -> Result<(), String> {
+        let id = soma_core::utils::get_uuid();
+        let data = serde_json::to_string(detail).unwrap_or_else(|_| "{}".to_string());
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_cost_ledger (id, project_id, run_id, segment_key, item, quantity, unit_cost, total_cost, detail, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                rusqlite::params![
+                    id,
+                    project_id,
+                    run_id,
+                    segment_key,
+                    item,
+                    quantity,
+                    unit_cost,
+                    quantity * unit_cost,
+                    data,
+                    now_iso()
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// 工作单累计消耗（积分口径；unit_cost=0 的条目不计入总额但保留在流水里）
+    pub fn sum_cost_ledger(&self, project_id: &str) -> Result<i64, String> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "SELECT COALESCE(SUM(total_cost), 0) FROM ad_cost_ledger WHERE project_id = ?1",
+                rusqlite::params![project_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| e.to_string())
+        })
+    }
+
+    /// 成本流水按 item 汇总（前端账单明细用）
+    pub fn cost_ledger_breakdown(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<(String, i64, i64)>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT item, COALESCE(SUM(quantity),0), COALESCE(SUM(total_cost),0)
+                     FROM ad_cost_ledger WHERE project_id = ?1 GROUP BY item ORDER BY item",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![project_id], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            Ok(rows.flatten().collect())
+        })
+    }
+
+    // ===== 发布记录（v5.5 投放回流） =====
+
+    /// 插入发布记录（状态变更如下架应追加新行，不原地改 status）
+    pub fn insert_publish(&self, p: &AdPublish) -> Result<(), String> {
+        let data = serde_json::to_string(p).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_publishes (id, project_id, run_id, channel, status, data, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rusqlite::params![p.id, p.project_id, p.run_id, p.channel, p.status, data, p.created_at, p.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// 工作单的发布记录（新 → 旧）
+    pub fn list_publishes(&self, project_id: &str) -> Result<Vec<AdPublish>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT data FROM ad_publishes WHERE project_id = ?1 ORDER BY created_at DESC",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(rusqlite::params![project_id], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for data in rows.flatten() {
+                match serde_json::from_str::<AdPublish>(&data) {
+                    Ok(p) => list.push(p),
+                    Err(e) => log::error!("发布记录反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    /// 更新发布记录（仅用于回流指标/备注的回填；状态变更请走 insert）
+    pub fn update_publish(&self, p: &AdPublish) -> Result<(), String> {
+        let data = serde_json::to_string(p).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE ad_publishes SET run_id=?2, channel=?3, status=?4, data=?5, updated_at=?6 WHERE id=?1",
+                rusqlite::params![p.id, p.run_id, p.channel, p.status, data, p.updated_at],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn get_publish(&self, id: &str) -> Result<Option<AdPublish>, String> {
+        self.with_conn(|conn| {
+            let data: Option<String> = conn
+                .query_row(
+                    "SELECT data FROM ad_publishes WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .ok();
+            data.map(|s| serde_json::from_str::<AdPublish>(&s).map_err(|e| e.to_string()))
+                .transpose()
+        })
+    }
 }
 
-/// 取工作单生效模板：建单快照优先（v3 §2.1），无快照的存量单回落模板表
+/// 取工作单生效模板（2026-12-29 用户拍板：活跃单跟随模板，已验收单冻结快照）
+///
+/// - accepted（双签验收通过，终态）：用建单快照留痕，成片可追溯
+/// - 其他状态（含 done——done 仍允许重新编辑分镜）：实时读模板表，模板升级即刻生效，
+///   改模板不用再手工迁库；模板被删时回落快照兜底
+/// 是否冻结在建单快照：仅已验收（accepted 终态 / accepted_at 有值）冻结
+///
+/// done 不冻结——done 仍允许重新编辑分镜（2026-12-29 已放行 done 态重新生成/上传），
+/// 若在 done 就冻结，重新编辑时会拿到旧版提示词，与「活跃单跟随模板」矛盾。
+pub fn template_snapshot_frozen(project: &AdProject) -> bool {
+    project.accepted_at.is_some() || project.status == STATUS_ACCEPTED
+}
+
 pub fn effective_template(project: &AdProject) -> Result<ScriptTemplate, String> {
+    let frozen = template_snapshot_frozen(project);
+    if frozen {
+        if let Some(snap) = &project.template_snapshot {
+            return Ok(snap.clone());
+        }
+    }
+    if let Some(t) = with_ad_store(|s| s.get_template(&project.template_id))? {
+        return Ok(t);
+    }
     if let Some(snap) = &project.template_snapshot {
         return Ok(snap.clone());
     }
-    with_ad_store(|s| s.get_template(&project.template_id))?
-        .ok_or_else(|| format!("模板 {} 不存在", project.template_id))
+    Err(format!("模板 {} 不存在", project.template_id))
 }
 
 /// 拿到全局存储；未初始化时返回错误（handler 层转成用户可读文案）
@@ -667,5 +1032,94 @@ pub fn project_status_label(status: &str) -> &'static str {
         "accepted" => "已验收",
         "failed" => "失败",
         _ => "未知",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 2026-12-29：活跃单跟随模板规则——仅已验收冻结快照；done 未验收仍跟随（可重新编辑）
+    #[test]
+    fn test_template_snapshot_frozen_rule() {
+        let mk = |status: &str, accepted_at: Option<&str>| -> AdProject {
+            serde_json::from_value(serde_json::json!({
+                "id": "p1",
+                "template_id": "t7_store_traffic",
+                "name": "x",
+                "status": status,
+                "created_at": "",
+                "updated_at": "",
+                "accepted_at": accepted_at
+            }))
+            .unwrap()
+        };
+        assert!(!template_snapshot_frozen(&mk("collecting", None)));
+        assert!(!template_snapshot_frozen(&mk("storyboarding", None)));
+        assert!(!template_snapshot_frozen(&mk("done", None)));
+        assert!(template_snapshot_frozen(&mk("accepted", None)));
+        assert!(template_snapshot_frozen(&mk("done", Some("2026-12-29T00:00:00Z"))));
+    }
+
+    /// 2026-12-29：台词库播种幂等 + 默认套互斥 + 增删改
+    #[test]
+    fn test_copy_presets_seed_and_crud() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        // 首次播种：5 套，唯一默认
+        store.seed_builtin_copy_presets().unwrap();
+        let list = store.list_copy_presets("t7_store_traffic").unwrap();
+        assert_eq!(list.len(), 5);
+        assert_eq!(list.iter().filter(|p| p.is_default).count(), 1);
+        // 重复播种幂等：不重复、不覆盖用户改动
+        store.seed_builtin_copy_presets().unwrap();
+        assert_eq!(store.list_copy_presets("t7_store_traffic").unwrap().len(), 5);
+        // 2026-12-29 多模板播种：T8/T9 各 3 套也一并播下
+        assert_eq!(store.list_copy_presets("t8_store_visit").unwrap().len(), 3);
+        assert_eq!(store.list_copy_presets("t9_product_intro").unwrap().len(), 3);
+
+        // 新增一套并设为默认 → 旧默认被互斥清除
+        let mut p = list[1].clone();
+        p.id = "test_new_preset".to_string();
+        p.name = "测试新套".to_string();
+        p.is_default = true;
+        p.sort_order = 0;
+        store.save_copy_preset(&p).unwrap();
+        let list2 = store.list_copy_presets("t7_store_traffic").unwrap();
+        assert_eq!(list2.len(), 6);
+        assert_eq!(list2.iter().filter(|x| x.is_default).count(), 1);
+        assert_eq!(list2.iter().find(|x| x.is_default).unwrap().id, "test_new_preset");
+        assert_eq!(list2[0].id, "test_new_preset", "sort_order 0 应排最前");
+
+        // 删除
+        assert!(store.delete_copy_preset("test_new_preset").unwrap());
+        assert_eq!(store.list_copy_presets("t7_store_traffic").unwrap().len(), 5);
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 2026-12-29 内容类型扩展第一批：T8/T9 模板首启播种 + 幂等
+    #[test]
+    fn test_t8_t9_templates_seeded() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        store.seed_builtin_templates().unwrap();
+        let t8 = store.get_template("t8_store_visit").unwrap().expect("T8 未播种");
+        let t9 = store.get_template("t9_product_intro").unwrap().expect("T9 未播种");
+        assert_eq!(t8.segments.len(), 4);
+        assert_eq!(t9.segments.len(), 4);
+        // 幂等：再播不报错、版本不变
+        store.seed_builtin_templates().unwrap();
+        assert_eq!(
+            store.get_template("t8_store_visit").unwrap().unwrap().version,
+            "1.0.0"
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

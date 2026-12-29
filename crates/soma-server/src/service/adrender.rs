@@ -16,8 +16,8 @@ use soma_core::render::{
 };
 use soma_core::workorder::{
     count_copy_chars, AdProject, ProjectMaterial, ScriptTemplate, SEG_STATUS_READY,
-    SEG_TYPE_AI_HOST, STATUS_ACCEPTED, STATUS_DONE, STATUS_FAILED, STATUS_RENDERING,
-    STATUS_STORYBOARDING, VALIDATION_REJECT, VALIDATION_WARN,
+    SEG_TYPE_AI_HOST, STATUS_ACCEPTED, STATUS_DONE, STATUS_RENDERING, STATUS_STORYBOARDING,
+    VALIDATION_REJECT, VALIDATION_WARN,
 };
 use soma_core::{models, utils};
 use std::collections::BTreeMap;
@@ -322,11 +322,17 @@ fn build_plan(
             }
         };
 
-        // 段首花字标题（顶部叠加，不参与字幕重叠 QC）：渲染事实占位后生成时间窗
+        // 段首花字标题（顶部叠加，不参与字幕重叠 QC）：渲染占位后生成时间窗
+        // v1.4.9：占位替换同时纳入台词字段 copy_values——①段花字用 {friend_hook} 与对话同步，
+        // 纯事实花字（如 {pain_point}）会与「惊讶式」对话方向打架（2026-12-29 用户反馈）
         let title_overlays: Vec<SubtitleCue> = match &seg.title_overlay {
             Some(ov) => {
                 let mut text = ov.text.clone();
-                for (k, v) in &project.fact_values {
+                for (k, v) in project
+                    .fact_values
+                    .iter()
+                    .chain(project.copy_values.iter())
+                {
                     text = text.replace(&format!("{{{}}}", k), v);
                 }
                 if let Ok(re) = regex::Regex::new(r"\{[a-zA-Z0-9_]+\}") {
@@ -534,8 +540,12 @@ fn fail_render(run_id: &str, reason: &str) {
         }
         if !project_id.is_empty() {
             if let Some(mut p) = s.get_project(&project_id)? {
-                p.status = STATUS_FAILED.to_string();
-                s.update_project(&p)?;
+                // 失败只落在渲染记录上；工作单回 storyboarding 允许修复后重试
+                // （2026-12-29 修订：原先打成 failed 死态，上传/生成/重合成全被挡，用户被卡死）
+                if p.status == STATUS_RENDERING {
+                    p.status = STATUS_STORYBOARDING.to_string();
+                    s.update_project(&p)?;
+                }
             }
         }
         Ok(())
@@ -851,7 +861,12 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
 }
 
 /// 旁白 TTS：edge-tts 为主，音色可按台词覆盖（对话段逐句换音色）
+///
+/// edge-tts 走微软在线 WebSocket，偶发瞬态故障（NoAudioReceived/连接重置）会
+/// 直接失败且整单报废——带重试自愈（2026-12-29 实测：同参数手动连跑 4 次全成功，
+/// 服务内偶发一次失败即渲染失败）。
 fn synthesize_tts(text: &str, voice: &str, output: &str) -> Result<(), SomaError> {
+    const TTS_MAX_ATTEMPTS: usize = 3;
     let conf = crate::config::Config::get();
     let tts = soma_tts::edge_tts::EdgeTts::new(conf.app.get_edge_tts_timeout());
     let voice = if voice.trim().is_empty() {
@@ -860,17 +875,37 @@ fn synthesize_tts(text: &str, voice: &str, output: &str) -> Result<(), SomaError
         voice.to_string()
     };
     let path = PathBuf::from(output);
-    let result = bridge(soma_tts::provider::SomaTtsProvider::synthesize(
-        &tts, text, &voice, 1.0, &path,
-    ))??;
-    // 部分引擎返回临时文件路径，统一搬到目标路径
-    if result.audio_file != output && Path::new(&result.audio_file).exists() {
-        std::fs::rename(&result.audio_file, output).map_err(SomaError::Io)?;
+    let mut last_err: Option<SomaError> = None;
+    for attempt in 0..TTS_MAX_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            log::warn!("TTS 合成第 {} 次重试（音色 {}）", attempt, voice);
+        }
+        // bridge 返回 Result<Result<TtsResult>>：外层是 runtime 失败，内层是合成失败
+        let inner = match bridge(soma_tts::provider::SomaTtsProvider::synthesize(
+            &tts, text, &voice, 1.0, &path,
+        )) {
+            Ok(inner) => inner,
+            Err(e) => {
+                last_err = Some(e);
+                continue;
+            }
+        };
+        match inner {
+            Ok(result) => {
+                // 部分引擎返回临时文件路径，统一搬到目标路径
+                if result.audio_file != output && Path::new(&result.audio_file).exists() {
+                    std::fs::rename(&result.audio_file, output).map_err(SomaError::Io)?;
+                }
+                if Path::new(output).exists() {
+                    return Ok(());
+                }
+                last_err = Some(SomaError::VideoGen("TTS 未生成音频文件".into()));
+            }
+            Err(e) => last_err = Some(e),
+        }
     }
-    if !Path::new(output).exists() {
-        return Err(SomaError::VideoGen("TTS 未生成音频文件".into()));
-    }
-    Ok(())
+    Err(last_err.unwrap_or_else(|| SomaError::VideoGen("TTS 合成失败（无错误信息）".into())))
 }
 
 /// 逐条字幕/花字渲染 PNG（Pillow 脚本）。返回成功条数；无字幕且无花字返回 0。

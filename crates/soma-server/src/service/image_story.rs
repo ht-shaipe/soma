@@ -118,6 +118,7 @@ fn generate_scene_video_sync(
             model: None,
             image_url: Some(image_path),
             image_urls: Vec::new(),
+            quality: None,
         };
 
         let ai_task_id = provider.create_task(&video_params).await?;

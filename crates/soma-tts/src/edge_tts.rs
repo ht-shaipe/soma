@@ -78,7 +78,16 @@ impl SomaTtsProvider for EdgeTts {
 
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
-            return Err(SomaError::Tts(format!("edge-tts failed: {}", stderr)));
+            // Python traceback 的关键信息（异常类型+消息）在末尾，头部是调用栈噪音；
+            // 整段塞进渲染错误会被 one_line 的 600 字符截断把根因切掉（2026-12-29 排障）
+            let tail: Vec<&str> = stderr
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .rev()
+                .take(3)
+                .collect();
+            let summary = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+            return Err(SomaError::Tts(format!("edge-tts failed: {}", summary)));
         }
 
         // 获取音频时长并生成字幕时间轴

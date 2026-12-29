@@ -707,6 +707,7 @@
     "pendingUpload": "待上传",
     "reuseButton": "复用「{slot}」槽位的素材",
     "reusedTag": "复用",
+    "sharedWith": "同时用于：",
     "reusedFrom": "复用来源",
     "transcodedTag": "已转码",
     "noteButton": "备注/求助",
@@ -753,7 +754,7 @@
     "segReady": "已就绪",
     "segFailed": "失败",
     "copySection": "台词/文案",
-    "narrationCopy": "旁白文案（只读）",
+    "narrationCopy": "旁白文案",
     "saveCopy": "保存文案",
     "copySaved": "文案已保存",
     "copySaveFailed": "文案保存失败",
@@ -787,7 +788,7 @@
     "bindNoMaterial": "该段还没有可用素材",
     "missingSlot": "缺素材，请回采集页上传",
     "goCollect": "去采集页",
-    "narrationHint": "旁白将在合成时以剪映文本朗读生成（M3）",
+    "narrationHint": "旁白在合成时以 TTS 朗读，可直接改字（失焦自动保存），也可点「AI 重写旁白」",
     "feedbackLink": "对文案有异议？反馈给运营",
     "feedbackTitle": "文案事实异议",
     "feedbackSegLabel": "指向段落",
@@ -796,7 +797,8 @@
     "feedbackPlaceholder": "请描述哪里有误，例如：产品名应为…… / 价格不是 99 元",
     "feedbackEmpty": "请填写异议内容",
     "feedbackSent": "已提交，运营会尽快处理",
-    "feedbackFailed": "提交失败"
+    "feedbackFailed": "提交失败",
+    "qualityLabel": "生成分辨率"
   },
   "adRender": {
     "title": "成片合成",

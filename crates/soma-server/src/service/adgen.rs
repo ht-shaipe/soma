@@ -235,6 +235,7 @@ fn generate_one(
     let duration = (seg.target_duration_secs.ceil() as u32)
         .clamp(VIDU_MIN_DURATION_SECS, VIDU_MAX_DURATION_SECS);
     let aspect_ratio = project.effective_aspect_ratio().to_string();
+    let quality = project.effective_video_quality().to_string();
     let generation = existing
         .as_ref()
         .map(|s| s.generation)
@@ -262,10 +263,40 @@ fn generate_one(
             &images,
             &aspect_ratio,
             duration,
+            &quality,
             &out_dir,
             timeout_secs,
         ) {
             Ok(video_path) => {
+                // 成本流水：Vidu 段生成成功记一笔（失败任务 Vidu 侧不扣积分，不记）。
+                // 积分口径与成本闸门预估一致（ad_ai_credit_per_segment），预估/实耗可对账
+                let conf = crate::config::Config::get();
+                let unit = conf.app.app.ad_ai_credit_per_segment.unwrap_or(0).max(0);
+                let detail = serde_json::json!({
+                    "model": conf.app.app.vidu_video_model.clone().unwrap_or_else(|| "viduq3-turbo".into()),
+                    "duration_secs": duration,
+                    "attempt": attempt,
+                    "video_path": video_path,
+                });
+                if let Err(e) = ad_store::with_ad_store(|s| {
+                    s.insert_cost_ledger(
+                        project_id,
+                        None,
+                        Some(segment_key),
+                        "vidu_segment",
+                        1,
+                        unit,
+                        &detail,
+                    )
+                }) {
+                    // 记账失败不阻断主流程，但必须留日志：无声丢账比报错更危险
+                    log::warn!(
+                        "AI 段 {}/{} 成本流水写入失败: {}",
+                        project_id,
+                        segment_key,
+                        e
+                    );
+                }
                 if let Err(e) =
                     mark_segment_ready(project_id, segment_key, &video_path, &copy_text, generation)
                 {
@@ -315,6 +346,7 @@ fn generate_attempt(
     images: &[String],
     aspect_ratio: &str,
     duration: u32,
+    quality: &str,
     out_dir: &PathBuf,
     timeout_secs: u64,
 ) -> Result<String, SomaError> {
@@ -327,6 +359,7 @@ fn generate_attempt(
         model: None,
         image_url: None,
         image_urls: images.to_vec(),
+        quality: Some(quality.to_string()),
     };
 
     let task_id = bridge(provider.create_task(&params))??;

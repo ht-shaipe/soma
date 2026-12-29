@@ -140,6 +140,85 @@ fn default_copy_source() -> String {
     "ai_draft".to_string()
 }
 
+/// 台词库预设（2026-12-29 用户拍板：预设 + 后台可增删改）
+///
+/// 一套完整台词按 copy_key 组织，值支持 `{fact_key}` 事实占位符（如 `{product_name}`），
+/// 套用时按工作单当前事实字段渲染。开单自动套「默认套」，分镜台可切换；后台 CRUD 走
+/// `ad_copy_presets` 表（不塞进模板快照，活跃单跟随模板/台词库实时生效）。
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CopyPreset {
+    pub id: String,
+    pub template_id: String,
+    pub name: String,
+    /// 一句话说明/适用场景（选台词库时展示）
+    #[serde(default)]
+    pub note: String,
+    /// copy_key → 台词原文（支持 {fact_key} 占位符）
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+    /// 是否默认套：开单自动套用；同一模板至多一套默认（store 保存时互斥）
+    #[serde(default)]
+    pub is_default: bool,
+    /// 展示排序（小的在前）
+    #[serde(default)]
+    pub sort_order: i32,
+    #[serde(default)]
+    pub created_at: String,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+/// 用事实字段渲染台词占位符：`{fact_key}` → 事实值
+///
+/// 与 render_prompt 的「未替换清空」不同：台词里缺事实时**保留占位符原样**，
+/// 让运营一眼看到漏填（采集页补填后 project_update_facts 会重渲染），
+/// 避免台词被静默截成半句。
+pub fn render_copy_with_facts(line: &str, facts: &BTreeMap<String, String>) -> String {
+    let mut out = line.to_string();
+    for (k, v) in facts {
+        if !v.trim().is_empty() {
+            out = out.replace(&format!("{{{}}}", k), v);
+        }
+    }
+    out
+}
+
+/// 台词/卖点合规禁词表（2026-12-29 台词库评审整改）
+///
+/// 面向美肤/美妆门店的可交付短视频：广告法红线 + 化妆品不得宣称医疗作用/保证功效。
+/// 分三类：
+/// 1. 因果承诺：「全靠它才…」「多亏…才…」——把产品与状态改善写成因果；
+/// 2. 功效/医疗断言：治好、根治、祛斑、美白、抗衰等（化妆品只能讲清洁/保湿等使用体验，不能宣称疗效或改变生理状态）；
+/// 3. 绝对化/极限词：保证、绝对、100%、永久、最有效、全网第一等。
+///
+/// 只做子串命中（宁可误伤不可放过），因此不要放入「最近」「第一次」等常用词。
+pub const COPY_COMPLIANCE_BANNED_WORDS: &[&str] = &[
+    // 因果承诺
+    "全靠", "多亏", "保证", "绝对", "一定有效", "无效退款", "100%", "永久", "立竿见影",
+    "药到病除",
+    // 功效 / 医疗断言（化妆品广告禁用）
+    "治好", "根治", "治愈", "治疗", "消炎", "杀菌", "祛斑", "祛痘", "祛皱", "除皱", "抗衰",
+    "美白", "变白", "变年轻", "瘦脸",
+    // 绝对化 / 极限词
+    "最有效", "全网第一", "排名第一", "国家级", "顶级",
+];
+
+/// 检查文本是否命中合规禁词；命中返回首个禁词，未命中返回 None
+pub fn find_compliance_violation(text: &str) -> Option<&'static str> {
+    COPY_COMPLIANCE_BANNED_WORDS
+        .iter()
+        .copied()
+        .find(|w| text.contains(w))
+}
+
+/// 给 LLM 的合规禁令提示（与 find_compliance_violation 同一份词表，避免两处漂移）
+pub fn compliance_forbidden_note() -> String {
+    format!(
+        "；另外文案严禁出现这些词：{}（改为体验式描述，如「最近在用…」「洗完水润不紧绷」）",
+        COPY_COMPLIANCE_BANNED_WORDS.join("、")
+    )
+}
+
 /// 段首花字标题（借鉴抖音原生花字包装：产品露出段顶部大字标题）
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct TitleOverlay {
@@ -262,6 +341,9 @@ pub struct AdProject {
     /// 项目级画幅（9:16 默认 / 16:9 / 1:1），AI 段生成与合成取档（v3 §2.2）
     #[serde(default)]
     pub aspect_ratio: String,
+    /// Vidu 生成分辨率档位（540p/720p/1080p；None=默认 540p）。默认低档省额度，成片可升档（2026-12-29 用户拍板默认 540p）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_quality: Option<String>,
     /// draft/collecting/ready/storyboarding/rendering/done/accepted/failed
     pub status: String,
     pub created_at: String,
@@ -279,6 +361,17 @@ impl AdProject {
         match self.aspect_ratio.as_str() {
             "" => "9:16",
             other => other,
+        }
+    }
+
+    /// Vidu 支持的分辨率档位（quality 参数）
+    pub const VIDEO_QUALITIES: [&'static str; 3] = ["540p", "720p", "1080p"];
+
+    /// 生效分辨率：非法/未设置一律回落 540p（2026-12-29 用户拍板：默认低档省额度，要高清手动升档）
+    pub fn effective_video_quality(&self) -> &str {
+        match self.video_quality.as_deref() {
+            Some(q) if Self::VIDEO_QUALITIES.contains(&q) => q,
+            _ => "540p",
         }
     }
 }
@@ -881,17 +974,21 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t7_store_traffic".to_string(),
         name: "T7 到店引流四段式".to_string(),
-        version: "1.3.0".to_string(),
+        version: "1.4.13".to_string(),
         status: "enabled".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "hook_dialogue".to_string(),
                 title: "① 对话钩子（朋友发问戳痛点）".to_string(),
                 seg_type: SEG_TYPE_AI_HOST.to_string(),
-                target_duration_secs: 6.0,
+                // v1.4.8：6→8s——回应句加入「产品+具体好处」后两句话约 30 字，6s 说不完
+                target_duration_secs: 8.0,
                 material_slots: vec![
                     subject_photo("F1", "朋友主体照（提问者，单人清晰正脸/侧脸）"),
                     subject_photo("H1", "主角主体照（被问者，单人清晰正脸）"),
+                    // 产品参考照：Vidu 无参考会脑补产品外观，与②段真实产品照对不上（2026-12-29 用户反馈）
+                    // 命名必须与② C1 同前缀「产品主体照」，归一化后同组才能触发一键复用（v1.4.1）
+                    subject_photo("P1", "产品主体照（对话场景展示用，与②产品照传同一张）"),
                 ],
                 fact_fields: vec![
                     FactField {
@@ -925,22 +1022,37 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     },
                     CopyField {
                         key: "lead_reply".to_string(),
-                        label: "主角回应（带出产品）".to_string(),
+                        label: "主角回应（带出产品+好处）".to_string(),
                         source: "ai_draft".to_string(),
-                        char_budget: Some(14),
+                        // v1.4.8：18→24 字——回应句必须含「承接词+产品名+具体好处」，18 字装不下好处
+                        char_budget: Some(24),
                         role: Some("主角".to_string()),
                         voice: None,
                     },
                 ],
                 prompt_template: Some(
-                    "画面中有两位年轻女性：[@图1] 是朋友（发问者），[@图2] 是主角（被问者），两人形象与发型严格保持参考照一致。室内生活化场景（客厅/化妆间），两人相对而坐。朋友侧身凑近观察主角面部，开口说「{friend_hook}」；主角略带无奈地回应说「{lead_reply}」，并拿起 {product_name} 递向朋友展示。两人交替对话，口型与台词同步，表情自然生动，中景构图。".to_string(),
+                    // v1.4.9 起对话方向为「惊讶发问→揭晓秘诀」（痛点做反差，产品是答案）；
+                    // 动作情绪：朋友惊讶羡慕地打量、主角笑着自信回应；①为 Vidu 音画同出段，口型与台词同步；
+                    // 反磨皮：禁止磨皮美颜滤镜、肤质与参考照一致（2026-12-29 用户反馈脸部美化过重）
+                    "真实抖音风格生活短视频。白天客厅布艺沙发上，两位关系亲密的年轻闺蜜：[@图1] 的朋友（发问者）与 [@图2] 的主角（被问者），面部形象与发型严格保持参考照一致，两人穿日常休闲家居服。柔和窗光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，皮肤状态与参考照片一致。手机竖屏拍摄，画面有轻微手持晃动，浅景深。朋友惊讶又羡慕地凑近打量主角的脸，像熟人一样随口发问「{friend_hook}」；主角笑着自信地回应说「{lead_reply}」，随后拿起 [@图3] 所示的 {product_name} 递到朋友眼前展示，产品外观与包装严格保持 [@图3] 参考照一致，不得改变产品形态。动作连贯自然，口型与台词同步，表情生动不做作。".to_string(),
                 ),
                 // §8-1 同口径：ai_host 段台词进 prompt，由 Vidu 原生音轨出声（音画同出，2026-12-27 用户拍板）
                 tts_copy_key: None,
                 narrative_perspective: Some(
-                    "friend_hook 是朋友/闺蜜视角，向主角发问戳痛点，语气像熟人随口一问；lead_reply 是主角第一人称回应，自然带出「{product_name}」，两句连起来是一段完整对话，不要各自成段".to_string(),
+                    // v1.4.9：对话方向反转为「惊讶发问→揭晓秘诀」——此前"指出痛点"式问法
+                    // （你熬夜后好显疲惫啊）无论怎么接都别扭（2026-12-29 用户拍板）；
+                    // pain_point 以反差形式出现在问句里，产品是"不显疲惫"的答案
+                    // v1.4.13：台词库评审整改——去掉"全靠X才…"的因果承诺，改体验式表述（2026-12-29）
+                    "两句必须构成完整问答，像闺蜜日常唠嗑，不要像背广告词：friend_hook 是朋友对主角近况的随口发问（好奇、惊讶、追问或场景切入均可，落到 {pain_point} 的反差上）；lead_reply 是主角第一人称自然回应，用「最近在用/一直在用/下班也在用」这类体验式口吻带出「{product_name}」+ 一个真实感受（来自事实字段 care_focus 的核心描述，严禁编造 care_focus 之外的功效）；严禁把产品与状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等表述），只描述使用体验与感受。两句必须严格一问一答，lead_reply 必须正面承接 friend_hook 的话头，不要各自成段".to_string(),
                 ),
-                title_overlay: None,
+                // v1.4.5：对齐样片——每段开头都有痛点/卖点花字，① 段用痛点事实做钩子标题
+                // v1.4.9：花字与对话同步——用台词字段 friend_hook（渲染时 copy_values 一并替换），
+                // 纯痛点花字「{pain_point}？」会与惊讶式问句打架
+                title_overlay: Some(TitleOverlay {
+                    text: "{friend_hook}".to_string(),
+                    style: "title_yellow".to_string(),
+                    duration_secs: 3.0,
+                }),
             },
             TemplateSegment {
                 key: "product_show".to_string(),
@@ -956,9 +1068,19 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                 fact_fields: vec![FactField {
                     key: "care_focus".to_string(),
                     label: "主打卖点".to_string(),
-                    field_type: "text".to_string(),
+                    // v1.4.13（2026-12-29 台词库评审）：由自由文本改为受审卖点选项——
+                    // 评审指出美肤类不能随意把产品与"变白/祛皱/年轻"等功效绑定，且自由输入无法做合规兜底；
+                    // 下拉选项只放可感知、可验证的使用体验型卖点（清洁力/肤感/香味），不放医疗或功效断言；
+                    // 选项需 ≤10 字（lead_reply 预算 24 = 承接 4~5 字 + 产品名 8 字 + 标点 + 卖点）
+                    field_type: "choice".to_string(),
                     required: true,
-                    options: vec![],
+                    options: vec![
+                        "洗完水润不紧绷".to_string(),
+                        "温和清洁不假滑".to_string(),
+                        "泡沫细腻好冲洗".to_string(),
+                        "洗后清爽不油腻".to_string(),
+                        "淡淡香味很舒服".to_string(),
+                    ],
                 }],
                 copy_fields: vec![CopyField {
                     key: "product_pitch".to_string(),
@@ -969,12 +1091,15 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     voice: None,
                 }],
                 prompt_template: Some(
-                    "以 [@图1] 为背景场景，将 [@图2] 的产品自然置于场景中央做主视觉，镜头缓慢推近做产品特写，光影柔和通透，突出产品包装细节与质感，无人物出镜，画面干净高级。".to_string(),
+                    // v1.4.12：背景服从 [@图1] 参考照——原提示词硬写"白色台面+虚化化妆品瓶群"，
+                    // 与用户上传的背景照可能打架（Vidu 要么无视参考照、要么硬贴台面）
+                    "真实商品展示短视频质感。把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。白天自然窗光，镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，画面写实，产品不得悬浮。".to_string(),
                 ),
                 // 画面无人物，Vidu 原声无人声；旁白走 TTS 覆盖（build_plan 按 tts_copy_key 驱动）
                 tts_copy_key: Some("product_pitch".to_string()),
                 narrative_perspective: Some(
-                    "主角第一人称种草视角，口语化介绍「{care_focus}」，只描述卖点方向不承诺功效".to_string(),
+                    // v1.4.12：②③④ 统一为①主角画外音自述，避免"主角突然换第三人称旁白"
+                    "主角第一人称画外音，延续①里主角的口吻（同一人），口语化介绍产品卖点「{care_focus}」，只描述卖点方向不承诺功效".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "{product_name}｜{care_focus}".to_string(),
@@ -991,6 +1116,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                 target_duration_secs: 5.0,
                 material_slots: vec![
                     subject_photo("G1", "店内场景照（接待区/咨询区，无人物或人物次要）"),
+                    // v1.4.2：产品参考照——无参考时 Vidu 会脑补产品外观（2026-12-29 用户反馈③段产品对不上）
+                    // 命名与② C1 同前缀「产品主体照」，归一化后同组触发一键复用
+                    subject_photo("P1", "产品主体照（顾问介绍展示用，与②产品照传同一张）"),
                     live_video("V1", "到店场景视频（可选：上传实拍优先；不上传则走 AI 生成）", 3.5, 7.0),
                 ],
                 fact_fields: vec![],
@@ -1003,14 +1131,22 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     voice: None,
                 }],
                 prompt_template: Some(
-                    "场景为 [@图1] 的门店室内环境，一位亲切的专业顾问正在向顾客介绍 {product_name}，两人面对面交流，顾问做出讲解手势，顾客倾听点头，中景构图，氛围温馨可信。".to_string(),
+                    // v1.4.11：③ 是 TTS 画外音覆盖段——画面人物不得有明显开口说话动作
+                    // （Vidu 原声被 TTS 替换，画面口型会与旁白对不上，2026-12-29 用户反馈）
+                    "真实抖音风格生活短视频。 [@图1] 的门店室内环境，明亮整洁，白天自然光。一位亲切的专业顾问手里拿着 [@图2] 的产品，用手指点产品包装做示范、侧身向身旁的顾客自然比划，产品外观与 [@图2] 严格一致，顾客专注看着产品并点头。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
                 ),
                 tts_copy_key: Some("store_guide".to_string()),
                 narrative_perspective: Some(
-                    "引导视角：告诉观众可以到店了解产品与正确使用方法，语气亲切不说教".to_string(),
+                    // v1.4.10：③与④功能重叠修复——此前③写成"引导到店了解"（本身就是号召），
+                    // 与④号召段产出两段同义话（2026-12-29 用户反馈"第四段与第三段重复"）。
+                    // ③只讲"到店能获得什么"（体验价值），号召留给④；
+                    // v1.4.12：视角统一为主角第一人称延续②的自述，避免换第三人称旁白
+                    "到店体验视角（仍是①主角第一人称画外音自述，口吻与②连续）：讲清到店能获得什么——专业顾问面对面讲解、现场演示正确用法或试用体验，让观众觉得值得去一趟；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段，语气亲切自然".to_string(),
                 ),
+                // v1.4.12：花字去号召化（原「到店了解产品与使用方法」本身就是行动号召，
+                // 与"③禁止号召话术、④唯一号召"矛盾），改体验向；CTA 花字挪到④跟随 cta_type
                 title_overlay: Some(TitleOverlay {
-                    text: "到店了解产品与使用方法".to_string(),
+                    text: "专业顾问·现场体验".to_string(),
                     style: "title_sticker".to_string(),
                     duration_secs: 2.5,
                 }),
@@ -1049,23 +1185,657 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("cta_copy".to_string()),
                 narrative_perspective: Some(
-                    "召集号召视角：面向同类需求的观众发出邀请，用软性表达（了解/试试看/咨询），不用硬广词".to_string(),
+                    // v1.4.10：④是全片唯一号召段——按 cta_type 表达，且不得重复③的体验内容
+                    // v1.4.12：视角仍为主角第一人称收尾（延续②③自述）
+                    "全片唯一的号召段（仍是①主角第一人称画外音收尾）：面向有同类需求的观众发出邀请，按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的体验内容".to_string(),
+                ),
+                // v1.4.12：补齐样片同款「门店+CTA 花字」——之前④无花字、③花字却写着号召词；
+                // 花字跟随 cta_type 事实字段（到店咨询了解/私信客服了解/点击下方预约三选一都成立）
+                title_overlay: Some(TitleOverlay {
+                    text: "{cta_type}".to_string(),
+                    style: "title_sticker".to_string(),
+                    duration_secs: 2.5,
+                }),
+            },
+        ],
+    }
+}
+
+// ===== 多模板公共件（2026-12-29 内容类型扩展第一批：T8 门店探访 / T9 产品介绍）=====
+//
+// 设计决策（对应《台词库.md》第三节“六种内容类型”与我的分批方案）：
+// - 不把内容类型塞进台词库，而是每个类型一个独立 ScriptTemplate；
+// - 引擎（build_plan / TTS / Vidu 多参考图 / 花字占位 / 合规校验）全部复用，这里只沉淀
+//   可复用的槽位/字段构造函数和共用选项，避免三个模板各写一份漂移；
+// - 槽位 code 与 label 沿用 T7 约定：归一化 label 前缀相同（如「产品主体照」「门店环境照」）
+//   即可在采集页/分镜台触发同组自动复用与一键复用。
+
+/// 共用「主打卖点」受审选项：仅可感知、可验证的体验型卖点（≤10 字，适配 22/24 字口播预算）
+fn tpl_care_focus_options() -> Vec<String> {
+    vec![
+        "洗完水润不紧绷".to_string(),
+        "温和清洁不假滑".to_string(),
+        "泡沫细腻好冲洗".to_string(),
+        "洗后清爽不油腻".to_string(),
+        "淡淡香味很舒服".to_string(),
+    ]
+}
+
+/// 共用「行动号召」选项（软号召：到店/私信/点击预约）
+fn tpl_cta_type_options() -> Vec<String> {
+    vec![
+        "到店咨询了解".to_string(),
+        "私信客服了解".to_string(),
+        "点击下方预约".to_string(),
+    ]
+}
+
+/// 通用照片槽：竖屏、长边≥1080、禁证件照/多人照（与 T7 主体照口径一致）
+fn tpl_photo_slot(code: &str, label: &str) -> MaterialSlot {
+    MaterialSlot {
+        code: code.to_string(),
+        kind: SLOT_KIND_PHOTO.to_string(),
+        label: label.to_string(),
+        rules: SlotRules {
+            orientation: Some("portrait".to_string()),
+            min_long_edge: Some(1080),
+            forbidden: vec!["certificates".to_string(), "multi_person".to_string()],
+            ..Default::default()
+        },
+    }
+}
+
+/// 通用实拍视频槽（双轨段：上传实拍优先）
+fn tpl_video_slot(code: &str, label: &str, min: f64, max: f64) -> MaterialSlot {
+    MaterialSlot {
+        code: code.to_string(),
+        kind: SLOT_KIND_VIDEO.to_string(),
+        label: label.to_string(),
+        rules: SlotRules {
+            orientation: Some("portrait".to_string()),
+            min_duration_secs: Some(min),
+            max_duration_secs: Some(max),
+            ..Default::default()
+        },
+    }
+}
+
+fn tpl_fact_text(key: &str, label: &str) -> FactField {
+    FactField {
+        key: key.to_string(),
+        label: label.to_string(),
+        field_type: "text".to_string(),
+        required: true,
+        options: vec![],
+    }
+}
+
+fn tpl_fact_choice(key: &str, label: &str, options: Vec<String>) -> FactField {
+    FactField {
+        key: key.to_string(),
+        label: label.to_string(),
+        field_type: "choice".to_string(),
+        required: true,
+        options,
+    }
+}
+
+fn tpl_copy(key: &str, label: &str, char_budget: u32) -> CopyField {
+    CopyField {
+        key: key.to_string(),
+        label: label.to_string(),
+        source: "ai_draft".to_string(),
+        char_budget: Some(char_budget),
+        role: None,
+        voice: None,
+    }
+}
+
+/// 通用台词库套构造函数（T8/T9 用；T7 保留原有 5 句闭包不动）
+fn mk_copy_preset(
+    template_id: &str,
+    id: &str,
+    name: &str,
+    note: &str,
+    is_default: bool,
+    sort_order: i32,
+    lines: &[(&str, &str)],
+) -> CopyPreset {
+    let mut values = BTreeMap::new();
+    for (k, v) in lines {
+        values.insert(k.to_string(), v.to_string());
+    }
+    CopyPreset {
+        id: id.to_string(),
+        template_id: template_id.to_string(),
+        name: name.to_string(),
+        note: note.to_string(),
+        values,
+        is_default,
+        sort_order,
+        created_at: String::new(),
+        updated_at: String::new(),
+    }
+}
+
+/// T8 门店探访型（2026-12-29，内容类型扩展第一批）
+///
+/// 定位：探店视角的本地门店引流。全片 4 段均为 narration_over_live 双轨
+/// （实拍门店视频优先；不上传则用参考照 + Vidu 空镜生成），旁白全部 TTS 画外音，
+/// 画面人物不开口——不依赖双人对话生成，口型/成本风险最低。
+/// 与 T7 的差异：开场从「这家店」而不是「产品/痛点」切入，③才引出产品，
+/// 适合做门店探访、环境种草、本地生活类内容。
+pub fn t8_store_visit_seed() -> ScriptTemplate {
+    let store_photo = "门店环境照（门头/前台/服务区，无人物）";
+    let scene_photo = "店内场景照（接待区/服务区，无人物或人物次要）";
+    let product_photo = "产品主体照（产品清晰完整正面/45度）";
+    ScriptTemplate {
+        id: "t8_store_visit".to_string(),
+        name: "T8 门店探访型".to_string(),
+        version: "1.0.0".to_string(),
+        status: "enabled".to_string(),
+        segments: vec![
+            TemplateSegment {
+                key: "visit_open".to_string(),
+                title: "① 探店开场（门头/门店环境空镜）".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("E1", store_photo),
+                    tpl_video_slot(
+                        "V1",
+                        "门店环境视频（①④共用同一段实拍：门头/门店外景空镜，3.5~7秒）",
+                        3.5,
+                        7.0,
+                    ),
+                ],
+                fact_fields: vec![],
+                copy_fields: vec![tpl_copy("visit_hook", "探店开场旁白", 14)],
+                prompt_template: Some(
+                    "真实抖音风格生活短视频。以 [@图1] 的门店环境为背景做探店开场空镜，镜头从门店外景缓慢推近至店内，展示门头与整体环境，明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围真实可信。".to_string(),
+                ),
+                tts_copy_key: Some("visit_hook".to_string()),
+                narrative_perspective: Some(
+                    "主角第一人称探店开场白，像带朋友逛店一样随口介绍这家店，语气轻松自然，不承诺效果、不写因果（禁用「全靠它才…」「保证」「绝对」等）".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "今日探店".to_string(),
+                    style: "title_sticker".to_string(),
+                    duration_secs: 2.5,
+                }),
+            },
+            TemplateSegment {
+                key: "store_scene".to_string(),
+                title: "② 店内环境（空间布局空镜）".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("G1", scene_photo),
+                    tpl_video_slot(
+                        "V2",
+                        "店内场景视频（可选：上传实拍优先；不上传则走 AI 生成）",
+                        3.5,
+                        7.0,
+                    ),
+                ],
+                fact_fields: vec![],
+                copy_fields: vec![tpl_copy("store_scene", "环境旁白", 18)],
+                prompt_template: Some(
+                    "真实抖音风格生活短视频。以 [@图1] 的店内场景为背景做空镜运镜，镜头缓慢横移展示店内空间布局与陈设，明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
+                ),
+                tts_copy_key: Some("store_scene".to_string()),
+                narrative_perspective: Some(
+                    "延续①的第一人称探店视角，讲店内环境给人的真实感受（干净、明亮、布局），不夸张不承诺；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
                 ),
                 title_overlay: None,
             },
+            TemplateSegment {
+                key: "store_service".to_string(),
+                title: "③ 服务体验（顾问讲解+产品）".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("G1", scene_photo),
+                    // label 前缀「产品主体照」：与②类模板同组，采集页自动复用同一张
+                    tpl_photo_slot("P1", product_photo),
+                    tpl_video_slot(
+                        "V3",
+                        "服务体验视频（顾问讲解画面，可选：上传实拍优先；不上传则走 AI 生成）",
+                        3.5,
+                        7.0,
+                    ),
+                ],
+                fact_fields: vec![
+                    tpl_fact_text("product_name", "产品/服务名称"),
+                    tpl_fact_choice("care_focus", "主打卖点", tpl_care_focus_options()),
+                ],
+                copy_fields: vec![tpl_copy("store_service", "服务旁白", 24)],
+                prompt_template: Some(
+                    // 同 T7③ 口径：TTS 画外音段，画面人物不得开口/口型
+                    "真实抖音风格生活短视频。 [@图1] 的门店室内环境，明亮整洁，白天自然光。一位亲切的专业顾问手里拿着 [@图2] 的 {product_name}，用手指点产品包装做示范、侧身向身旁的顾客自然比划，产品外观与 [@图2] 严格一致，顾客专注看着产品并点头。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
+                ),
+                tts_copy_key: Some("store_service".to_string()),
+                narrative_perspective: Some(
+                    "仍是第一人称探店口吻：讲清店里有顾问当面讲解 {product_name} 怎么选、怎么用，还能上手体验，围绕卖点「{care_focus}」说真实感受，不承诺功效、不写因果；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{product_name}｜{care_focus}".to_string(),
+                    style: "title_yellow".to_string(),
+                    duration_secs: 3.0,
+                }),
+            },
+            TemplateSegment {
+                key: "store_cta".to_string(),
+                title: "④ 门店背书+软 CTA".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("E1", store_photo),
+                    tpl_video_slot(
+                        "V4",
+                        "门店环境视频（①④共用同一段实拍：门头/门店外景空镜，3.5~7秒）",
+                        3.5,
+                        7.0,
+                    ),
+                ],
+                fact_fields: vec![tpl_fact_choice(
+                    "cta_type",
+                    "行动号召",
+                    tpl_cta_type_options(),
+                )],
+                copy_fields: vec![tpl_copy("cta_copy", "号召旁白", 20)],
+                prompt_template: Some(
+                    "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。".to_string(),
+                ),
+                tts_copy_key: Some("cta_copy".to_string()),
+                narrative_perspective: Some(
+                    "全片唯一的号召段（第一人称画外音收尾）：按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的体验内容".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{cta_type}".to_string(),
+                    style: "title_sticker".to_string(),
+                    duration_secs: 2.5,
+                }),
+            },
         ],
+    }
+}
+
+/// T8 内置台词库：3 套（探店直击/环境种草/专业服务），第 1 套为默认套
+pub fn t8_copy_presets_seed() -> Vec<CopyPreset> {
+    let tid = "t8_store_visit";
+    vec![
+        mk_copy_preset(
+            tid,
+            "t8_preset_visit_default",
+            "探店直击·默认",
+            "开门见山带逛，节奏利落，适合本地引流",
+            true,
+            1,
+            &[
+                ("visit_hook", "今天带大家逛这家店。"),
+                ("store_scene", "店里干净明亮，分区很清楚。"),
+                ("store_service", "顾问会讲清{product_name}怎么选、怎么用。"),
+                ("cta_copy", "想逛的朋友，{cta_type}就行。"),
+            ],
+        ),
+        mk_copy_preset(
+            tid,
+            "t8_preset_visit_cozy",
+            "环境种草·轻松逛",
+            "从环境氛围切入，适合生活方式类内容",
+            false,
+            2,
+            &[
+                ("visit_hook", "发现一家挺舒服的店。"),
+                ("store_scene", "环境温馨，待着很放松。"),
+                ("store_service", "顾问会手把手教{product_name}的正确用法。"),
+                ("cta_copy", "感兴趣的话，{cta_type}了解一下。"),
+            ],
+        ),
+        mk_copy_preset(
+            tid,
+            "t8_preset_visit_pro",
+            "专业服务·安心选",
+            "突出顾问耐心讲解，适合决策周期长的项目",
+            false,
+            3,
+            &[
+                ("visit_hook", "今天来探这家美肤店。"),
+                ("store_scene", "店里整洁，顾问都很有耐心。"),
+                ("store_service", "先让顾问了解你的情况，再推荐{product_name}。"),
+                ("cta_copy", "有需要的姐妹，{cta_type}看看。"),
+            ],
+        ),
+    ]
+}
+
+/// T9 产品介绍型（2026-12-29，内容类型扩展第一批）
+///
+/// 定位：产品种草型。①主角单人出镜 Vidu 音画同出（口播钩子）→ ②产品特写（同 T7②）
+/// → ③使用场景/质感空镜（无人物，TTS 画外音）→ ④门店背书+软 CTA。
+/// 与 T7 的差异：没有闺蜜问答，单人即可开拍（只传一张主角照），开场直接聊产品；
+/// ②③ 均复用「背景场景照」「产品主体照」同组槽位，上传一张自动铺满。
+pub fn t9_product_intro_seed() -> ScriptTemplate {
+    let bg_photo = "背景场景照（产品摆放的室内场景，无人物）";
+    let product_photo = "产品主体照（产品清晰完整正面/45度）";
+    ScriptTemplate {
+        id: "t9_product_intro".to_string(),
+        name: "T9 产品介绍型".to_string(),
+        version: "1.0.0".to_string(),
+        status: "enabled".to_string(),
+        segments: vec![
+            TemplateSegment {
+                key: "product_hook".to_string(),
+                title: "① 主角口播开场（单人出镜）".to_string(),
+                // 单人 Vidu 音画同出：台词进 prompt，锁口型；不需要朋友主体照
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
+                target_duration_secs: 8.0,
+                material_slots: vec![
+                    tpl_photo_slot("H1", "主角主体照（单人清晰正脸）"),
+                    tpl_photo_slot("P1", "产品主体照（手持展示用，与②产品照传同一张）"),
+                ],
+                fact_fields: vec![tpl_fact_text("product_name", "产品/服务名称")],
+                copy_fields: vec![tpl_copy("product_hook", "开场口播", 22)],
+                prompt_template: Some(
+                    // 反磨皮与 T7① 同口径；产品外观严格服从 [@图2]
+                    "真实抖音风格生活短视频。白天明亮的室内，[@图1] 的年轻主角坐在桌前对着镜头说话，面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲家居服，柔和窗光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，像跟朋友分享一样说「{product_hook}」，同时手里拿着 [@图2] 所示的 {product_name} 展示，产品外观与包装严格保持 [@图2] 参考照一致，不得改变产品形态。动作连贯自然，口型与台词同步，表情生动不做作。".to_string(),
+                ),
+                tts_copy_key: None,
+                narrative_perspective: Some(
+                    "主角第一人称对着镜头说话，像跟朋友分享最近在用的产品，口语自然；不得把产品与外貌/状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等），只描述使用体验与感受".to_string(),
+                ),
+                title_overlay: None,
+            },
+            TemplateSegment {
+                key: "product_show".to_string(),
+                title: "② 产品露出（特写+花字标题）".to_string(),
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("B1", bg_photo),
+                    tpl_photo_slot("C1", product_photo),
+                ],
+                fact_fields: vec![tpl_fact_choice(
+                    "care_focus",
+                    "主打卖点",
+                    tpl_care_focus_options(),
+                )],
+                copy_fields: vec![tpl_copy("product_pitch", "产品卖点口播", 22)],
+                prompt_template: Some(
+                    "真实商品展示短视频质感。把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。白天自然窗光，镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，画面写实，产品不得悬浮。".to_string(),
+                ),
+                tts_copy_key: Some("product_pitch".to_string()),
+                narrative_perspective: Some(
+                    "主角第一人称画外音，延续①里主角的口吻（同一人），口语化介绍产品卖点「{care_focus}」，只描述卖点方向不承诺功效、不写因果".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{product_name}｜{care_focus}".to_string(),
+                    style: "title_yellow".to_string(),
+                    duration_secs: 3.0,
+                }),
+            },
+            TemplateSegment {
+                key: "product_scene".to_string(),
+                title: "③ 使用场景（质感展示）".to_string(),
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    // 与②同 label 前缀 → 上传 B1/C1 后自动铺满（auto_reused / 一键复用）
+                    tpl_photo_slot("B1", bg_photo),
+                    tpl_photo_slot("C1", product_photo),
+                ],
+                fact_fields: vec![],
+                copy_fields: vec![tpl_copy("product_scene", "使用场景旁白", 20)],
+                prompt_template: Some(
+                    "真实商品展示短视频质感。以 [@图1] 的室内场景为背景，[@图2] 的产品放在台面上，镜头绕产品缓慢环拍并轻微推近，展示包装细节与质感，光线柔和自然，画面干净有生活感，背景沿用 [@图1] 场景结构并做浅景深虚化，无人物出镜，产品不得悬浮。".to_string(),
+                ),
+                tts_copy_key: Some("product_scene".to_string()),
+                narrative_perspective: Some(
+                    "延续①②的第一人称画外音，讲这件产品在日常洗漱/护肤流程里的位置和真实使用感受，不重复②已说的卖点，不承诺功效、不写因果".to_string(),
+                ),
+                title_overlay: None,
+            },
+            TemplateSegment {
+                key: "store_cta".to_string(),
+                title: "④ 门店背书+软 CTA".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 5.0,
+                material_slots: vec![
+                    tpl_photo_slot("E1", "门店环境照（门头/前台/服务区，无人物）"),
+                    tpl_video_slot(
+                        "V2",
+                        "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）",
+                        3.5,
+                        7.0,
+                    ),
+                ],
+                fact_fields: vec![tpl_fact_choice(
+                    "cta_type",
+                    "行动号召",
+                    tpl_cta_type_options(),
+                )],
+                copy_fields: vec![tpl_copy("cta_copy", "号召旁白", 20)],
+                prompt_template: Some(
+                    "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。".to_string(),
+                ),
+                tts_copy_key: Some("cta_copy".to_string()),
+                narrative_perspective: Some(
+                    "全片唯一的号召段（第一人称画外音收尾）：按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的内容".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{cta_type}".to_string(),
+                    style: "title_sticker".to_string(),
+                    duration_secs: 2.5,
+                }),
+            },
+        ],
+    }
+}
+
+/// T9 内置台词库：3 套（日常分享/自用体验/好物推荐），第 1 套为默认套
+pub fn t9_copy_presets_seed() -> Vec<CopyPreset> {
+    let tid = "t9_product_intro";
+    vec![
+        mk_copy_preset(
+            tid,
+            "t9_preset_intro_default",
+            "日常分享·默认",
+            "像跟朋友聊天一样自然开场，适合日常种草",
+            true,
+            1,
+            &[
+                ("product_hook", "最近在用的{product_name}，说说感受。"),
+                ("product_pitch", "这瓶{product_name}，{care_focus}。"),
+                ("product_scene", "早晚洗漱都用得上，很省心。"),
+                ("cta_copy", "想试同款的，{cta_type}就行。"),
+            ],
+        ),
+        mk_copy_preset(
+            tid,
+            "t9_preset_intro_trial",
+            "自用体验·真实感",
+            "强调自己用了一阵子，口吻更像真实用户",
+            false,
+            2,
+            &[
+                ("product_hook", "这瓶{product_name}，我用了挺久。"),
+                ("product_pitch", "{product_name}，{care_focus}。"),
+                ("product_scene", "放在洗漱台上，顺手就拿。"),
+                ("cta_copy", "心动的，{cta_type}了解下。"),
+            ],
+        ),
+        mk_copy_preset(
+            tid,
+            "t9_preset_intro_pick",
+            "好物推荐·干货感",
+            "开门见山给推荐理由，适合合集/测评风格",
+            false,
+            3,
+            &[
+                ("product_hook", "分享个日常好物：{product_name}。"),
+                ("product_pitch", "用下来{care_focus}，挺舒服。"),
+                ("product_scene", "日常早晚用，简单不费事。"),
+                ("cta_copy", "感兴趣的，{cta_type}了解。"),
+            ],
+        ),
+    ]
+}
+
+/// 全部内置模板的台词库集合（2026-12-29 多模板播种：T7 + T8 + T9）
+pub fn builtin_copy_presets_seed() -> Vec<CopyPreset> {
+    let mut list = t7_copy_presets_seed();
+    list.extend(t8_copy_presets_seed());
+    list.extend(t9_copy_presets_seed());
+    list
+}
+
+/// T7 内置台词库（2026-12-29，v1.4.13 评审整改版）：5 套，第 1 套为开单默认套
+///
+/// 评审整改点（《台词库.md》）：
+/// 1. 5 套不再全是「别人发现主角状态变好→介绍产品」——按开场切入角度分化：
+///    好奇提问（默认）/ 惊讶窥探 / 痛点追问 / 常跑门店跟风 / 加班反差剧情；
+/// 2. 去因果化：lead_reply 一律用「最近在用/一直在用/下班也在用」体验式口吻，
+///    不写「全靠它才…」等因果承诺；美肤类不做产品×状态改善的强因果绑定；
+/// 3. ③到店体验按套给出不同转化理由：专业指导 / 现场体验 / 服务保障 / 低门槛尝试 / 环境细节，
+///    且均不含「到店/咨询/预约/私信」等号召词（唯一号召留给④）；
+/// 4. ④按事实字段 cta_type 渲染，软号召。
+///
+/// 字数对齐各字段 char_budget（12/24/22/20/20），`{product_name}`/`{care_focus}`/`{cta_type}` 用事实字段渲染。
+/// 固定 id：重启播种按 id 幂等；后台可改可删（已有台词库的模板不再重复播种）。
+pub fn t7_copy_presets_seed() -> Vec<CopyPreset> {
+    let mk = |id: &str, name: &str, note: &str, is_default: bool, sort_order: i32, lines: [(&str, &str); 5]| {
+        let mut values = BTreeMap::new();
+        for (k, v) in lines {
+            values.insert(k.to_string(), v.to_string());
+        }
+        CopyPreset {
+            id: id.to_string(),
+            template_id: "t7_store_traffic".to_string(),
+            name: name.to_string(),
+            note: note.to_string(),
+            values,
+            is_default,
+            sort_order,
+            created_at: String::new(),
+            updated_at: String::new(),
+        }
+    };
+    vec![
+        mk(
+            "t7_preset_hook_answer",
+            "闺蜜好奇·默认",
+            "朋友好奇发问、主角自然分享——最贴近样片节奏，开单默认套",
+            true,
+            1,
+            [
+                ("friend_hook", "你最近状态咋这么好？"),
+                ("lead_reply", "一直在用{product_name}，{care_focus}。"),
+                ("product_pitch", "这瓶{product_name}，{care_focus}。"),
+                ("store_guide", "不知道怎么选，先让顾问介绍下。"),
+                ("cta_copy", "想试的朋友，{cta_type}就行。"),
+            ],
+        ),
+        mk(
+            "t7_preset_contrast",
+            "惊讶反差·短平快",
+            "闺蜜窥探式开场，口语快节奏，适合刷量投放",
+            false,
+            2,
+            [
+                ("friend_hook", "你这是换了啥好东西？"),
+                // v1.4.13：去因果——原「全靠每天用…」改为体验式「最近在用…」
+                ("lead_reply", "最近在用{product_name}，{care_focus}。"),
+                ("product_pitch", "回购的{product_name}，{care_focus}。"),
+                ("store_guide", "不用只看视频，感兴趣能现场体验。"),
+                ("cta_copy", "心动的，{cta_type}吧。"),
+            ],
+        ),
+        mk(
+            "t7_preset_pain",
+            "痛点共鸣·状态反转",
+            "从加班疲惫切入，用日常体验做反转",
+            false,
+            3,
+            [
+                ("friend_hook", "最近怎么一点都不累？"),
+                ("lead_reply", "最近也在用{product_name}，{care_focus}。"),
+                ("product_pitch", "日常用{product_name}，{care_focus}。"),
+                ("store_guide", "有不清楚的，现场顾问会耐心答疑。"),
+                ("cta_copy", "想要的直接{cta_type}。"),
+            ],
+        ),
+        mk(
+            "t7_preset_store",
+            "常跑门店·跟风种草",
+            "从「总往店里跑」切入，突出新客低门槛到店体验",
+            false,
+            4,
+            [
+                ("friend_hook", "你最近怎么老往这家店跑？"),
+                ("lead_reply", "去店里用{product_name}，{care_focus}。"),
+                ("product_pitch", "店里的{product_name}，{care_focus}。"),
+                ("store_guide", "第一次来，也能先体验再决定。"),
+                ("cta_copy", "想体验的，{cta_type}就行。"),
+            ],
+        ),
+        // 2026-12-29：第 5 套——用户提供情节「老婆你最近天天加班，咋你脸上看不出加班的痕迹呢」
+        // 原句 22 字超出①朋友发问 12 字预算且为音画同出口型段，压缩为"你最近天天加班咋不显累？"，
+        // 保留"天天加班"×"不显累"的反差；v1.4.13 去因果（下班也在用…） + ③改环境细节角度
+        mk(
+            "t7_preset_overtime",
+            "加班不显累·故事版",
+            "加班党的反差剧情：天天加班却看不出一丝疲态",
+            false,
+            5,
+            [
+                ("friend_hook", "你最近天天加班咋不显累？"),
+                ("lead_reply", "下班也在用{product_name}，{care_focus}。"),
+                ("product_pitch", "我常备{product_name}，{care_focus}。"),
+                ("store_guide", "店里环境干净，顾问还会教正确用法。"),
+                ("cta_copy", "天天加班的姐妹，{cta_type}试试。"),
+            ],
+        ),
+    ]
+}
+
+/// 槽位标签归一化分组：去掉括号补充说明（「门店环境照（门头/前台...）」→「门店环境照」）
+///
+/// 用于同组槽位判定：label 归一化后相同 + kind 相同 = 同一组素材（上传一张自动铺满）
+pub fn normalize_group_label(label: &str) -> String {
+    match label.find(|c| c == '（' || c == '(') {
+        Some(pos) => label[..pos].trim().to_string(),
+        None => label.trim().to_string(),
     }
 }
 
 /// 判定工作单是否满足 ready（素材齐备 + 必填事实字段已填）
 ///
 /// 返回 (是否 ready, 未就绪原因列表)。
+/// 同组槽位（归一化 label + kind 相同）只检查一次：任一槽位有素材即整组通过，缺项只报一次。
 pub fn check_readiness(
     template: &ScriptTemplate,
     project: &AdProject,
     materials: &[ProjectMaterial],
 ) -> (bool, Vec<String>) {
     let mut missing: Vec<String> = Vec::new();
+    // 已报缺项的同组 key（避免 ①④ 同组门店环境照报两次）
+    let mut reported_groups: Vec<(String, String)> = Vec::new();
+
+    // 同组任意槽位有素材
+    let group_has_material = |kind: &str, label: &str| -> bool {
+        let target = normalize_group_label(label);
+        template
+            .segments
+            .iter()
+            .flat_map(|s| s.material_slots.iter().map(move |sl| (s.key.as_str(), sl)))
+            .filter(|(_, sl)| sl.kind == kind && normalize_group_label(&sl.label) == target)
+            .any(|(seg_key, sl)| {
+                materials
+                    .iter()
+                    .any(|m| m.segment_key == seg_key && m.slot_code == sl.code && m.validation.status != VALIDATION_REJECT)
+            })
+    };
 
     for seg in &template.segments {
         // 双轨段（v1.3.0，带 prompt_template 的旁白段）：画面「上传实拍视频」或
@@ -1092,15 +1862,33 @@ pub fn check_readiness(
                 .filter(|s| s.kind == SLOT_KIND_PHOTO)
                 .all(|s| has(&s.code));
             if !video_ok && !photos_ok {
-                missing.push(format!(
-                    "{}：请上传实拍视频，或补齐 AI 参考照片后用 Vidu 生成（二选一）",
-                    seg.title
-                ));
+                // 同组去重：用第一个照片槽的 (kind, normalize_label) 作为组 key
+                let first_photo = seg.material_slots.iter().find(|s| s.kind == SLOT_KIND_PHOTO);
+                let group_key = first_photo
+                    .map(|s| (s.kind.clone(), normalize_group_label(&s.label)))
+                    .unwrap_or(("dual_track".to_string(), seg.key.clone()));
+                // 同组已有任意段有素材 → 整组通过，不报缺项
+                let group_ok = first_photo
+                    .map(|s| group_has_material(s.kind.as_str(), &s.label))
+                    .unwrap_or(false);
+                if !group_ok && !reported_groups.contains(&group_key) {
+                    missing.push(format!(
+                        "{}：请上传实拍视频，或补齐 AI 参考照片后用 Vidu 生成（二选一）",
+                        seg.title
+                    ));
+                    reported_groups.push(group_key);
+                }
             }
         } else {
             for slot in &seg.material_slots {
                 if !has(&slot.code) {
-                    missing.push(format!("{}：缺少「{}」", seg.title, slot.label));
+                    let group_key = (slot.kind.clone(), normalize_group_label(&slot.label));
+                    // 同组其他槽位已有素材 → 跳过
+                    let group_ok = group_has_material(slot.kind.as_str(), &slot.label);
+                    if !group_ok && !reported_groups.contains(&group_key) {
+                        missing.push(format!("{}：缺少「{}」", seg.title, slot.label));
+                        reported_groups.push(group_key);
+                    }
                 }
             }
         }
@@ -1197,6 +1985,7 @@ mod tests {
             accepted_at: None,
             accept_rounds: 0,
             aspect_ratio: String::new(),
+            video_quality: None,
             status: STATUS_COLLECTING.into(),
             created_at: String::new(),
             updated_at: String::new(),
@@ -1279,6 +2068,7 @@ mod tests {
             accepted_at: None,
             accept_rounds: 0,
             aspect_ratio: String::new(),
+            video_quality: None,
             status: STATUS_COLLECTING.into(),
             created_at: String::new(),
             updated_at: String::new(),
@@ -1300,6 +2090,72 @@ mod tests {
         assert_eq!(recompute_status("rendering", false), "rendering");
     }
 
+    /// 全模板产品一致性巡检（2026-12-29 用户要求"所有的都要检测"）：
+    /// AI 生成段只要画面会出现产品，必须同时满足「产品参考照槽位 + 提示词 [@图N] 锁定」，
+    /// 否则 Vidu 会脑补产品外观，与实拍素材前后不一致。
+    /// 同时校验 [@图N] 编号与照片槽位顺序一一对应，防错位。
+    #[test]
+    fn test_product_reference_consistency() {
+        for t in [t1_product_ad_seed(), t7_store_traffic_seed()] {
+            for seg in &t.segments {
+                let prompt = match seg.prompt_template.as_deref() {
+                    Some(p) if !p.trim().is_empty() => p,
+                    // 实拍段（无 AI 提示词）画面来自用户素材，天然一致
+                    _ => continue,
+                };
+                let photos: Vec<&MaterialSlot> = seg
+                    .material_slots
+                    .iter()
+                    .filter(|s| s.kind == SLOT_KIND_PHOTO)
+                    .collect();
+
+                // 1. [@图N] 编号不得越界（图N ↔ 第 N 张照片槽）
+                for n in 1..=photos.len() {
+                    let tag = format!("[@图{}]", n);
+                    assert!(
+                        prompt.contains(&tag) || !prompt.contains("[@图"),
+                        "模板 {} 段 {}：照片槽 {} 缺少 {} 引用（提示词与槽位顺序错位）",
+                        t.id, seg.key, photos[n - 1].code, tag
+                    );
+                }
+                let max_tag = photos.len();
+                for n in (max_tag + 1)..=9 {
+                    assert!(
+                        !prompt.contains(&format!("[@图{}]", n)),
+                        "模板 {} 段 {}：提示词引用 [@图{}] 超出照片槽数 {}",
+                        t.id, seg.key, n, max_tag
+                    );
+                }
+
+                // 2. 提示词提及产品 → 必须有产品参考照槽位，且提示词锁定其 [@图N]
+                let mentions_product = prompt.contains("产品");
+                let has_product_slot = photos
+                    .iter()
+                    .any(|s| s.label.starts_with("产品主体照") || s.label.starts_with("产品参考照"));
+                assert_eq!(
+                    mentions_product, has_product_slot,
+                    "模板 {} 段 {}：产品提及({}) 与产品参考照({}) 不匹配——\
+                     要么补槽位+[@图N] 锁定，要么改提示词不让产品出镜",
+                    t.id, seg.key, mentions_product, has_product_slot
+                );
+                if mentions_product {
+                    let idx = photos
+                        .iter()
+                        .position(|s| {
+                            s.label.starts_with("产品主体照") || s.label.starts_with("产品参考照")
+                        })
+                        .unwrap()
+                        + 1;
+                    assert!(
+                        prompt.contains(&format!("[@图{}]", idx)),
+                        "模板 {} 段 {}：提示词必须用 [@图{}] 锁定产品参考照 {}",
+                        t.id, seg.key, idx, photos[idx - 1].code
+                    );
+                }
+            }
+        }
+    }
+
     /// T7 到店引流模板：四段结构、对话双音色、花字标题、快节奏总时长（§6.1 借鉴丸美样片）
     #[test]
     fn test_t7_seed_structure() {
@@ -1314,7 +2170,7 @@ mod tests {
         );
 
         // 首段 = 对话钩子：画面走 Vidu 多主体生成（v1.1.0 用户拍板，2026-12-27），
-        // 两张主体参考照 + 对话提示词，音画同出；role/voice 保留备 TTS 覆盖方案
+        // 三张参考照（朋友/主角/产品，v1.4.0 产品外观锁定参考照）+ 对话提示词，音画同出
         let hook = &t.segments[0];
         assert_eq!(hook.key, "hook_dialogue");
         assert_eq!(hook.seg_type, SEG_TYPE_AI_HOST);
@@ -1322,14 +2178,15 @@ mod tests {
         assert!(hook.copy_fields.iter().all(|cf| cf.role.is_some()));
         assert!(hook.tts_copy_key.is_none(), "音画同出，不走 TTS 旁白");
         assert!(hook.narrative_perspective.is_some());
-        // 两个 photo 槽位（朋友/主角主体照），供 collect_reference_images 按 [@图N] 顺序收集
-        assert_eq!(hook.material_slots.len(), 2);
+        // 三个 photo 槽位（朋友/主角/产品），供 collect_reference_images 按 [@图N] 顺序收集
+        assert_eq!(hook.material_slots.len(), 3);
         assert!(hook
             .material_slots
             .iter()
             .all(|s| s.kind == SLOT_KIND_PHOTO));
         let prompt = hook.prompt_template.as_ref().unwrap();
         assert!(prompt.contains("[@图1]") && prompt.contains("[@图2]"));
+        assert!(prompt.contains("[@图3]"), "产品展示必须锁定产品参考照");
         assert!(prompt.contains("{friend_hook}") && prompt.contains("{lead_reply}"));
 
         // 产品露出段（v1.2.0）：画面走 Vidu 生成（背景+产品两张主体照），旁白 TTS 覆盖，带花字
@@ -1357,13 +2214,15 @@ mod tests {
                 "段 {} 应有 AI 生成提示词",
                 seg.key
             );
+            // v1.4.2：③ 到店场景加产品参考照 P1（顾问手里展示的产品），④ 门店空镜仍 1 张
+            let expect_photos = if seg.key == "store_guide" { 2 } else { 1 };
             assert_eq!(
                 seg.material_slots
                     .iter()
                     .filter(|s| s.kind == SLOT_KIND_PHOTO)
                     .count(),
-                1,
-                "段 {} 应有 1 个照片槽",
+                expect_photos,
+                "段 {} 照片槽数量不符",
                 seg.key
             );
             assert_eq!(
@@ -1377,6 +2236,12 @@ mod tests {
             );
             assert!(seg.tts_copy_key.is_some(), "双轨段旁白仍走 TTS");
         }
+        // v1.4.2：③ 段提示词锁定产品参考照 [@图2]（[@图1]=门店场景照）
+        let guide_prompt = t.segments[2].prompt_template.as_ref().unwrap();
+        assert!(
+            guide_prompt.contains("[@图2]"),
+            "到店场景必须锁定产品参考照，否则 Vidu 脑补产品外观"
+        );
     }
 
     /// 双轨段就绪判定：实拍视频与 AI 参考照片二选一即满足（v1.3.0）
@@ -1398,6 +2263,7 @@ mod tests {
                 accepted_at: None,
                 accept_rounds: 0,
                 aspect_ratio: String::new(),
+                video_quality: None,
                 status: STATUS_COLLECTING.into(),
                 created_at: String::new(),
                 updated_at: String::new(),
@@ -1431,9 +2297,10 @@ mod tests {
             .insert("care_focus".into(), "眼周淡纹焕亮".into());
         p.fact_values
             .insert("cta_type".into(), "到店咨询了解".into());
-        // ③④ 段：只给照片，不给视频 → 无缺项（AI 生成路径）
+        // ③④ 段：只给照片，不给视频 → 无缺项（AI 生成路径；③ v1.4.2 起需 G1+P1 两张）
         let materials = vec![
             mk_material("store_guide", "G1"),
+            mk_material("store_guide", "P1"),
             mk_material("store_cta", "E1"),
         ];
         let (_, missing) = check_readiness(&t, &p, &materials);
@@ -1493,5 +2360,265 @@ mod tests {
         assert!(!p.contains("{product_name}"));
         assert!(p.contains("[@图1]"));
         assert!(p.contains("[@图3]"));
+    }
+
+    /// 台词库种子：5 套、唯一默认套、字段齐全、不与模板字段对不上（copy_key 必须都存在）
+    #[test]
+    fn test_t7_copy_presets_seed() {
+        let t = t7_store_traffic_seed();
+        let all_keys: Vec<&str> = t
+            .segments
+            .iter()
+            .flat_map(|s| s.copy_fields.iter().map(|c| c.key.as_str()))
+            .collect();
+        let presets = t7_copy_presets_seed();
+        assert_eq!(presets.len(), 5);
+        assert_eq!(presets.iter().filter(|p| p.is_default).count(), 1);
+        for p in &presets {
+            assert_eq!(p.template_id, t.id);
+            for k in &all_keys {
+                assert!(
+                    p.values.get(*k).map(|s| !s.trim().is_empty()).unwrap_or(false),
+                    "台词库「{}」缺字段 {}",
+                    p.name,
+                    k
+                );
+            }
+        }
+        // 占位符渲染：已填事实替换，未填保留原样
+        let mut facts = BTreeMap::new();
+        facts.insert("product_name".to_string(), "丸美氨基酸洗面奶".to_string());
+        facts.insert("care_focus".to_string(), "".to_string());
+        let d = &presets[0];
+        let line = d.values.get("lead_reply").unwrap();
+        let r = render_copy_with_facts(line, &facts);
+        assert!(r.contains("丸美氨基酸洗面奶"));
+        assert!(r.contains("{care_focus}"), "未填事实应保留占位符: {}", r);
+    }
+
+    /// v1.4.13（2026-12-29 台词库评审整改）：合规与差异化护栏
+    /// - 字数：用示例事实渲染后不超过字段 char_budget（①口型段/TTS 节奏硬约束）
+    /// - 去因果：①lead_reply 不得出现因果/功效承诺词（评审：美肤类不做产品×状态改善强因果）
+    /// - ③禁号召：store_guide 不含「到店/咨询/预约/私信/下单/点击」——唯一号召留给④
+    /// - ④须含 {cta_type}（跟随事实字段渲染）
+    /// - 差异化：5 套开场互不相同、③转化理由互不相同（避免同一条广告换开头反复说）
+    #[test]
+    fn test_t7_copy_presets_compliance_and_budget() {
+        let t = t7_store_traffic_seed();
+        // v1.4.13：主打卖点改为受审选项（choice），选项非空且每项渲染后都要塞进字数预算
+        let care = t
+            .segments
+            .iter()
+            .flat_map(|s| s.fact_fields.iter())
+            .find(|f| f.key == "care_focus")
+            .expect("care_focus 事实字段缺失");
+        assert_eq!(care.field_type, "choice", "care_focus 应为受审卖点选项");
+        assert!(!care.options.is_empty());
+        let budgets: BTreeMap<&str, u32> = t
+            .segments
+            .iter()
+            .flat_map(|s| s.copy_fields.iter())
+            .filter_map(|c| c.char_budget.map(|b| (c.key.as_str(), b)))
+            .collect();
+        let mut facts = BTreeMap::new();
+        facts.insert("product_name".to_string(), "丸美氨基酸洗面奶".to_string());
+        facts.insert("care_focus".to_string(), "洗完水润不紧绷".to_string());
+        facts.insert("cta_type".to_string(), "到店咨询了解".to_string());
+        let presets = t7_copy_presets_seed();
+        // 每个卖点选项都不能超预算（运营换任何一项都不会让口播超长）
+        for opt in &care.options {
+            assert!(opt.chars().count() <= 10, "卖点选项过长：{}", opt);
+            assert!(
+                find_compliance_violation(opt).is_none(),
+                "卖点选项含禁词：{}",
+                opt
+            );
+            let mut f = facts.clone();
+            f.insert("care_focus".to_string(), opt.clone());
+            for p in &presets {
+                for k in ["lead_reply", "product_pitch"] {
+                    let v = p.values.get(k).unwrap();
+                    let rendered = render_copy_with_facts(v, &f);
+                    let b = budgets.get(k).unwrap();
+                    assert!(
+                        rendered.chars().count() as u32 <= *b,
+                        "「{}」{} 配卖点「{}」超预算：{} > {}（{}）",
+                        p.name,
+                        k,
+                        opt,
+                        rendered.chars().count(),
+                        b,
+                        rendered
+                    );
+                }
+            }
+        }
+        let banned = [
+            "全靠", "多亏", "保证", "绝对", "治好", "根治", "治愈", "祛", "变白", "变年轻", "美白",
+            "除皱", "抗衰",
+        ];
+        let cta_words = ["到店", "咨询", "预约", "私信", "下单", "点击"];
+        for p in &presets {
+            for (k, v) in &p.values {
+                let rendered = render_copy_with_facts(v, &facts);
+                let len = rendered.chars().count() as u32;
+                if let Some(b) = budgets.get(k.as_str()) {
+                    assert!(
+                        len <= *b,
+                        "「{}」{} 超字数预算：{} > {}（{}）",
+                        p.name,
+                        k,
+                        len,
+                        b,
+                        rendered
+                    );
+                }
+                if k == "lead_reply" {
+                    for w in banned {
+                        assert!(
+                            !v.contains(w),
+                            "「{}」lead_reply 含因果/功效禁词「{}」：{}",
+                            p.name,
+                            w,
+                            v
+                        );
+                    }
+                }
+                if k == "store_guide" {
+                    for w in cta_words {
+                        assert!(
+                            !v.contains(w),
+                            "「{}」store_guide 含号召词「{}」：{}",
+                            p.name,
+                            w,
+                            v
+                        );
+                    }
+                }
+            }
+            let cta = p.values.get("cta_copy").unwrap();
+            assert!(
+                cta.contains("{cta_type}"),
+                "「{}」cta_copy 必须含 {{cta_type}}：{}",
+                p.name,
+                cta
+            );
+        }
+        let hooks: std::collections::HashSet<_> = presets
+            .iter()
+            .map(|p| p.values.get("friend_hook").unwrap().clone())
+            .collect();
+        assert_eq!(hooks.len(), presets.len(), "台词库开场应互不相同");
+        let guides: std::collections::HashSet<_> = presets
+            .iter()
+            .map(|p| p.values.get("store_guide").unwrap().clone())
+            .collect();
+        assert_eq!(guides.len(), presets.len(), "③到店旁白应各套不同");
+    }
+
+    /// v1.4.13（2026-12-29 台词库评审）：合规禁词检测——因果承诺、功效断言、极限词都命中
+    #[test]
+    fn test_compliance_banned_words() {
+        // 命中：因果承诺 / 功效断言 / 极限词
+        assert_eq!(find_compliance_violation("全靠它才不显累"), Some("全靠"));
+        assert_eq!(find_compliance_violation("用一周就能根治"), Some("根治"));
+        assert_eq!(find_compliance_violation("美白嫩肤"), Some("美白"));
+        assert_eq!(find_compliance_violation("保证有效"), Some("保证"));
+        // 放行：体验式表述 + 常用词不误伤（最近 / 第一次来 / 全天）
+        assert_eq!(find_compliance_violation("最近在用这款，洗完水润不紧绷"), None);
+        assert_eq!(find_compliance_violation("第一次来，也能先体验再决定"), None);
+    }
+
+    /// 2026-12-29 内容类型扩展第一批：T8/T9 模板结构与台词库通用护栏
+    /// - 4 段、末段 store_cta、③类非号召段不含号召词、④ cta_copy 含 {cta_type}
+    /// - 台词库 3 套、字段齐全、唯一默认；渲染后均在 char_budget 内且无合规禁词
+    /// - builtin_copy_presets_seed 覆盖 T7/T8/T9 三个模板
+    #[test]
+    fn test_t8_t9_templates_and_presets() {
+        let example = |k: &str| -> String {
+            match k {
+                "product_name" => "丸美氨基酸洗面奶".to_string(),
+                "care_focus" => "洗完水润不紧绷".to_string(),
+                "cta_type" => "到店咨询了解".to_string(),
+                _ => String::new(),
+            }
+        };
+        let banned_cta = ["到店", "咨询", "预约", "私信", "下单", "点击"];
+        let cases: Vec<(ScriptTemplate, Vec<CopyPreset>)> = vec![
+            (t8_store_visit_seed(), t8_copy_presets_seed()),
+            (t9_product_intro_seed(), t9_copy_presets_seed()),
+        ];
+        for (t, presets) in cases {
+            assert_eq!(t.segments.len(), 4, "{} 应为 4 段", t.name);
+            assert_eq!(t.segments.last().unwrap().key, "store_cta");
+            let budgets: BTreeMap<&str, u32> = t
+                .segments
+                .iter()
+                .flat_map(|s| s.copy_fields.iter())
+                .filter_map(|c| c.char_budget.map(|b| (c.key.as_str(), b)))
+                .collect();
+            let all_keys: Vec<&str> = t
+                .segments
+                .iter()
+                .flat_map(|s| s.copy_fields.iter().map(|c| c.key.as_str()))
+                .collect();
+            assert_eq!(presets.len(), 3, "{} 应有 3 套台词库", t.name);
+            assert_eq!(presets.iter().filter(|p| p.is_default).count(), 1);
+            for p in &presets {
+                assert_eq!(p.template_id, t.id);
+                for k in &all_keys {
+                    assert!(
+                        p.values.get(*k).map(|v| !v.trim().is_empty()).unwrap_or(false),
+                        "{} 台词库「{}」缺字段 {}",
+                        t.name,
+                        p.name,
+                        k
+                    );
+                }
+                let mut facts = BTreeMap::new();
+                for f in ["product_name", "care_focus", "cta_type"] {
+                    facts.insert(f.to_string(), example(f));
+                }
+                for (k, v) in &p.values {
+                    if let Some(w) = find_compliance_violation(v) {
+                        panic!("{}「{}」{} 含禁词 {}：{}", t.name, p.name, k, w, v);
+                    }
+                    let rendered = render_copy_with_facts(v, &facts);
+                    let b = budgets.get(k.as_str()).unwrap();
+                    assert!(
+                        rendered.chars().count() as u32 <= *b,
+                        "{}「{}」{} 超预算：{} > {}（{}）",
+                        t.name,
+                        p.name,
+                        k,
+                        rendered.chars().count(),
+                        b,
+                        rendered
+                    );
+                    if k != "cta_copy" {
+                        for w in banned_cta {
+                            assert!(
+                                !v.contains(w),
+                                "{}「{}」{} 非号召段含号召词 {}：{}",
+                                t.name,
+                                p.name,
+                                k,
+                                w,
+                                v
+                            );
+                        }
+                    }
+                }
+                assert!(p.values.get("cta_copy").unwrap().contains("{cta_type}"));
+            }
+        }
+        let all = builtin_copy_presets_seed();
+        for tid in ["t7_store_traffic", "t8_store_visit", "t9_product_intro"] {
+            assert!(
+                all.iter().any(|p| p.template_id == tid),
+                "多模板台词库播种缺少 {}",
+                tid
+            );
+        }
     }
 }

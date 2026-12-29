@@ -31,6 +31,9 @@ pub struct VideoGenParams {
     /// 多张参考图（URL 或本地文件路径），参考生视频模式（如固定人设主播多场景）
     /// Vidu 等支持多图主体一致性的提供商使用；单图提供商取第一张或忽略
     pub image_urls: Vec<String>,
+    /// 分辨率档位（如 "540p"/"720p"/"1080p"）；Vidu 用 quality 承载，None=提供商默认
+    /// 其他提供商（kling/minimax/zhipu）当前忽略此参数
+    pub quality: Option<String>,
 }
 
 /// AI 视频生成任务状态

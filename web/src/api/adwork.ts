@@ -98,8 +98,8 @@ export interface AdProject {
   copy_from_project_id?: string | null
   /** M2：槽位备注（"segment/slot" → 备注文本，空串表示已清除） */
   slot_notes?: Record<string, string>
-  /** M2：文案来源（copy_key → ai_draft | manual） */
-  copy_meta?: Record<string, 'ai_draft' | 'manual'>
+  /** M2：文案来源（copy_key → ai_draft | manual | preset:{id}） */
+  copy_meta?: Record<string, string>
   /** M2：业务员反馈留痕 */
   feedbacks?: ProjectFeedback[]
   /** M3：验收双签（accepted 为终态） */
@@ -136,6 +136,8 @@ export interface ShotlistSlot {
     created_at: string
     validation_status: 'pass' | 'warn' | 'reject'
   } | null
+  /** 同组其他段（此素材同时用于这些段，只需上传一次） */
+  shared_with: { segment_key: string; segment_title: string; slot_code: string }[] | null
 }
 
 /** M2：拍摄清单分组（如"人物参考照"），一组覆盖多个段的同类槽位 */
@@ -183,6 +185,13 @@ export function updateFacts(id: string, factValues: Record<string, string>, copy
     .then(extractData<{ project: AdProject; missing: string[] }>)
 }
 
+/** 设置 Vidu 生成分辨率档位（540p/720p/1080p；空串恢复默认 540p） */
+export function updateVideoQuality(id: string, videoQuality: string) {
+  return api
+    .post('/adwork/project_update_quality', { id, video_quality: videoQuality })
+    .then(extractData<{ project: AdProject; video_quality: string }>)
+}
+
 export function deleteProject(id: string) {
   return api.post('/adwork/project_delete', { id }).then(extractData<{ ok: boolean }>)
 }
@@ -210,6 +219,7 @@ export function uploadSlotMaterial(
       extractData<{
         material: ProjectMaterial
         project: AdProject | null
+        auto_reused?: { segment_key: string; slot_code: string; slot_label: string }[]
       }>
     )
 }
@@ -274,6 +284,39 @@ export function approveMaterial(materialId: string) {
   return api
     .post('/adwork/material_approve', { material_id: materialId })
     .then(extractData<{ material: ProjectMaterial; project: AdProject | null }>)
+}
+
+// ===== 台词库（2026-12-29）=====
+
+/** 台词库列表（templateId 为空 = 全部） */
+export function listCopyPresets(templateId?: string) {
+  return api
+    .post('/adwork/copy_preset_list', { template_id: templateId ?? '' })
+    .then(extractData<{ list: CopyPreset[]; total: number }>)
+}
+
+/** 保存台词库（id 为空 = 新增） */
+export function saveCopyPreset(preset: {
+  id?: string
+  template_id: string
+  name: string
+  note: string
+  values: Record<string, string>
+  is_default: boolean
+  sort_order?: number
+}) {
+  return api.post('/adwork/copy_preset_save', preset).then(extractData<CopyPreset>)
+}
+
+export function deleteCopyPreset(id: string) {
+  return api.post('/adwork/copy_preset_delete', { id }).then(extractData<{ ok: boolean }>)
+}
+
+/** 分镜台套用台词库（整单覆盖当前台词） */
+export function applyCopyPreset(projectId: string, presetId: string) {
+  return api
+    .post('/adwork/copy_apply_preset', { project_id: projectId, preset_id: presetId })
+    .then(extractData<{ project: AdProject; applied: number; preset_id: string; preset_name: string }>)
 }
 
 /** M2：分镜段实例（AI 段生成状态 / 实拍段素材绑定，(project_id, segment_key) 唯一） */
@@ -348,6 +391,7 @@ export interface StoryboardSegmentView {
 /** M2：分镜台视图数据 */
 export interface StoryboardData {
   aspect_ratio: string
+  video_quality: string
   segments: StoryboardSegmentView[]
   blockers: string[]
   warnings: string[]
@@ -360,6 +404,69 @@ export interface StoryboardDetail {
   materials: ProjectMaterial[]
   missing: string[]
   storyboard: StoryboardData
+  /** 2026-12-29：模板台词库（values 已按当前事实字段渲染占位符） */
+  presets?: StoryboardPreset[]
+  /** v5.6：工作单成本汇总（storyboard_get 一并返回，无需单独请求） */
+  cost_summary?: CostSummary
+  /** v5.6：工作单发布记录（新→旧） */
+  publishes?: AdPublish[]
+}
+
+/** 2026-12-29：台词库预设（admin CRUD 用原始 values 含占位符；分镜台返回渲染后的） */
+export interface CopyPreset {
+  id: string
+  template_id: string
+  name: string
+  note: string
+  /** copy_key → 台词（后台原始值含 {fact_key} 占位符） */
+  values: Record<string, string>
+  is_default: boolean
+  sort_order: number
+  created_at?: string
+  updated_at?: string
+}
+
+/** 分镜台台词库项（values 已按当前事实字段渲染） */
+export interface StoryboardPreset {
+  id: string
+  name: string
+  note: string
+  is_default: boolean
+  values: Record<string, string>
+}
+
+/** v5.6：成本汇总（积分口径，与成本闸门预估同口径可对账） */
+export interface CostSummaryItem {
+  /** 消耗项：vidu_segment / llm_copy */
+  item: string
+  quantity: number
+  total_cost: number
+}
+
+export interface CostSummary {
+  project_id: string
+  total_cost: number
+  items: CostSummaryItem[]
+}
+
+/** v5.6：发布回流记录（accepted 后记录投放渠道与回流指标） */
+export interface AdPublish {
+  id: string
+  project_id: string
+  /** 关联渲染批次 */
+  run_id: string
+  /** douyin / kuaishou / wechatmp / wxvideo / own_site / other */
+  channel: string
+  external_id?: string | null
+  publish_url?: string | null
+  /** published | taken_down */
+  status: string
+  published_at?: string | null
+  /** 回流指标 JSON 字符串（views/likes/comments/shares/conversions…） */
+  metrics_json?: string | null
+  remark?: string | null
+  created_at: string
+  updated_at: string
 }
 
 /** M2：segment_generate 返回结构（后台线程生成，进度轮询 storyboard_get） */
@@ -514,4 +621,50 @@ export function submitReview(
   return api
     .post('/adwork/review_submit', { project_id: projectId, run_id: runId, decision, reviewer, remark })
     .then(extractData<{ review: AdReview; project: AdProject }>)
+}
+
+// ===== v5.6：发布回流与成本账本 =====
+
+/** 发布渠道选项（与后端 channel 字段对齐） */
+export const PUBLISH_CHANNELS = [
+  { value: 'douyin', label: '抖音' },
+  { value: 'kuaishou', label: '快手' },
+  { value: 'wechatmp', label: '微信公众号' },
+  { value: 'wxvideo', label: '微信视频号' },
+  { value: 'own_site', label: '自有站点' },
+  { value: 'other', label: '其他' },
+] as const
+
+/** 渠道 code → 中文标签 */
+export function channelLabel(code: string): string {
+  return PUBLISH_CHANNELS.find((c) => c.value === code)?.label ?? code
+}
+
+/** 记录一次发布（project_id/run_id/channel 必填） */
+export function createPublish(payload: {
+  project_id: string
+  run_id: string
+  channel: string
+  external_id?: string
+  publish_url?: string
+  remark?: string
+}) {
+  return api.post('/adwork/publish_create', payload).then(extractData<{ publish: AdPublish }>)
+}
+
+/** 工作单发布记录列表（新→旧） */
+export function listPublishes(projectId: string) {
+  return api
+    .post('/adwork/publish_list', { project_id: projectId })
+    .then(extractData<{ list: AdPublish[]; total: number }>)
+}
+
+/** 回填发布记录的回流指标 / 备注 / 外链（状态变更如下架请走 createPublish 追加新行） */
+export function updatePublish(payload: {
+  id: string
+  metrics_json?: string
+  remark?: string
+  publish_url?: string
+}) {
+  return api.post('/adwork/publish_update', payload).then(extractData<{ publish: AdPublish }>)
 }

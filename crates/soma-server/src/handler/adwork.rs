@@ -20,11 +20,13 @@ use actix_multipart::Multipart;
 use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
-    check_readiness, count_copy_chars, render_prompt, transcode_image_to_jpeg, validate_media,
-    AdProject, MaterialSlot, ProjectFeedback, ProjectMaterial, SlotRules, SEG_SOURCE_AI,
-    SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING,
-    SEG_STATUS_READY, SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING,
-    STATUS_DRAFT, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
+    check_readiness, compliance_forbidden_note, count_copy_chars, find_compliance_violation,
+    normalize_group_label, render_copy_with_facts, render_prompt, transcode_image_to_jpeg,
+    validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback, ProjectMaterial,
+    ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED,
+    SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY, SEG_TYPE_AI_HOST,
+    SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT, STATUS_DONE,
+    STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
     VALIDATION_REJECT, VALIDATION_WARN,
 };
 use soma_core::{filter, models, utils};
@@ -46,6 +48,34 @@ fn jv<T: serde::Serialize>(v: &T) -> Value {
         .to_value()
 }
 
+/// 把台词库某套渲染写入工作单 copy_values（2026-12-29）
+///
+/// - 只写模板 copy_fields 里存在的 key（台词库多余的 key 忽略，防手误）
+/// - meta 标 `preset:{id}`：与 manual（人工手写）/ ai_draft（LLM 草稿）区分；
+///   事实字段变更时 project_update_facts 会按 preset 重渲染占位符，manual 不受影响
+fn apply_preset_to_project(
+    project: &mut AdProject,
+    preset: &CopyPreset,
+    template: &ScriptTemplate,
+) -> usize {
+    let template_keys: Vec<&str> = template
+        .segments
+        .iter()
+        .flat_map(|s| s.copy_fields.iter().map(|c| c.key.as_str()))
+        .collect();
+    let mut applied = 0usize;
+    for (k, line) in &preset.values {
+        if !template_keys.contains(&k.as_str()) {
+            continue;
+        }
+        let rendered = render_copy_with_facts(line, &project.fact_values);
+        project.copy_values.insert(k.clone(), rendered);
+        project.copy_meta.insert(k.clone(), format!("preset:{}", preset.id));
+        applied += 1;
+    }
+    applied
+}
+
 /// 广告生产模块请求分发
 pub async fn distribute(param: &RequestParameter) -> Result<Value> {
     match param.method.to_lowercase().as_str() {
@@ -54,6 +84,7 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "project_list" => project_list().await,
         "project_get" => project_get(param).await,
         "project_update_facts" => project_update_facts(param).await,
+        "project_update_quality" => project_update_quality(param).await,
         "project_delete" => project_delete(param).await,
         "material_delete" => material_delete(param).await,
         "shotlist_get" => shotlist_get(param).await,
@@ -61,6 +92,10 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "slot_note" => slot_note(param).await,
         "feedback_submit" => feedback_submit(param).await,
         "copy_generate" => copy_generate(param).await,
+        "copy_preset_list" => copy_preset_list(param).await,
+        "copy_preset_save" => copy_preset_save(param).await,
+        "copy_preset_delete" => copy_preset_delete(param).await,
+        "copy_apply_preset" => copy_apply_preset(param).await,
         "material_approve" => material_approve(param).await,
         "storyboard_get" => storyboard_get(param).await,
         "storyboard_update" => storyboard_update(param).await,
@@ -70,6 +105,10 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "render_get" => render_get(param).await,
         "render_list" => render_list(param).await,
         "review_submit" => review_submit(param).await,
+        "publish_create" => publish_create(param).await,
+        "publish_list" => publish_list(param).await,
+        "publish_update" => publish_update(param).await,
+        "cost_summary" => cost_summary(param).await,
         "upload" => Err(error!(
             "素材上传请使用 /api/v1/adwork/upload 接口（multipart/form-data）"
         )),
@@ -122,6 +161,7 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
         accepted_at: None,
         accept_rounds: 0,
         aspect_ratio: "9:16".to_string(),
+        video_quality: None,
         status: STATUS_COLLECTING.to_string(),
         created_at: String::new(),
         updated_at: String::new(),
@@ -142,7 +182,12 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
 
         for seg in &template.segments {
             for slot in &seg.material_slots {
-                if slot.kind != SLOT_KIND_PHOTO || slot.label.contains("产品") {
+                // 产品类素材不带入：按归一化组名（去括号说明）前缀判断。
+                // 不能用 label.contains("产品") 全文匹配——会把「背景场景照（产品摆放的室内场景…）」
+                // 这类场景照误伤（2026-12-29 用户复制工作单发现②B1 缺失）
+                if slot.kind != SLOT_KIND_PHOTO
+                    || normalize_group_label(&slot.label).starts_with("产品")
+                {
                     continue;
                 }
                 // 目标槽位在来源模板中存在同名段/槽位才带入
@@ -180,6 +225,19 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
                 }
             }
         }
+    }
+
+    // 2026-12-29：开单自动套用模板台词库的默认套——新单开箱即有台词，不再空白等 AI 生成
+    // （复制单同样走这里：来源单文案不带走，用当前事实渲染默认台词重新起稿）
+    let presets = ad_store::with_ad_store(|s| s.list_copy_presets(&template.id))
+        .map_err(|e| error!("{}", e))?;
+    if let Some(def) = presets
+        .iter()
+        .find(|p| p.is_default)
+        .or_else(|| presets.first())
+    {
+        let n = apply_preset_to_project(&mut project, def, &template);
+        log::info!("工作单 {} 自动套用默认台词库「{}」{} 条", project.id, def.name, n);
     }
 
     let created =
@@ -263,6 +321,7 @@ async fn project_update_facts(param: &RequestParameter) -> Result<Value> {
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
 
     if !fact_values.is_empty() || !copy_values.is_empty() {
+        let facts_changed = !fact_values.is_empty();
         for (k, v) in fact_values {
             if v.trim().is_empty() {
                 project.fact_values.remove(&k);
@@ -276,24 +335,86 @@ async fn project_update_facts(param: &RequestParameter) -> Result<Value> {
                 // 清空即解除人工保护，允许草稿重新生成
                 project.copy_meta.remove(&k);
             } else {
+                // v1.4.13（2026-12-29 台词库评审）：手改台词也要过合规禁词——美肤类不得写功效承诺/因果断言
+                if let Some(w) = find_compliance_violation(&v) {
+                    return Err(error!(
+                        "台词含违规用语「{}」，请改为体验式描述后再保存（如「最近在用…」）",
+                        w
+                    ));
+                }
                 // 人工填写/编辑 → manual 受保护，重生成不覆盖（§5.5 防覆盖）
                 project.copy_meta.insert(k.clone(), "manual".to_string());
                 project.copy_values.insert(k, v);
+            }
+        }
+        // 2026-12-29：事实字段变更 → 按台词库重渲染 preset 来源的台词（占位符跟着事实走）；
+        // 人工改过的（manual）与 AI 草稿（ai_draft）不动
+        if facts_changed {
+            let mut preset_ids: Vec<String> = project
+                .copy_meta
+                .values()
+                .filter_map(|m| m.strip_prefix("preset:").map(|s| s.to_string()))
+                .collect();
+            preset_ids.sort();
+            preset_ids.dedup();
+            for pid in preset_ids {
+                let Some(preset) = ad_store::with_ad_store(|s| s.get_copy_preset(&pid))
+                    .map_err(|e| error!("{}", e))?
+                else {
+                    continue;
+                };
+                let tag = format!("preset:{}", pid);
+                for (k, line) in &preset.values {
+                    if project.copy_meta.get(k).map(|m| m == &tag).unwrap_or(false) {
+                        project
+                            .copy_values
+                            .insert(k.clone(), render_copy_with_facts(line, &project.fact_values));
+                    }
+                }
             }
         }
         ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
     }
 
     let updated = ad_store::recompute_and_save_project_status(&id).map_err(|e| error!("{}", e))?;
-    let template = ad_store::with_ad_store(|s| s.get_template(&updated.template_id))
-        .map_err(|e| error!("{}", e))?
-        .ok_or_else(|| error!("模板 {} 不存在", updated.template_id))?;
+    let template = ad_store::effective_template(&updated).map_err(|e| error!("{}", e))?;
     let materials =
         ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
     let (_, missing) = check_readiness(&template, &updated, &materials);
     Ok(value!({
         "project": jv(&updated),
         "missing": missing,
+    }))
+}
+
+/// 设置工作单 Vidu 分辨率档位（540p/720p/1080p；草稿迭代降档省额度，成片升档）
+async fn project_update_quality(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let quality = param.value.get_def_string("video_quality", "");
+
+    // 空串=恢复默认档；非空必须是合法档位
+    let validated = if quality.is_empty() {
+        None
+    } else {
+        let valid = AdProject::VIDEO_QUALITIES.contains(&quality.as_str());
+        if !valid {
+            return Err(error!(
+                "非法分辨率档位 {}（可选 {:?}）",
+                quality,
+                AdProject::VIDEO_QUALITIES
+            ));
+        }
+        Some(quality)
+    };
+
+    let mut project = ad_store::with_ad_store(|s| s.get_project(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("工作单 {} 不存在", id))?;
+    project.video_quality = validated;
+    ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "project": jv(&project),
+        "video_quality": project.effective_video_quality(),
     }))
 }
 
@@ -394,11 +515,13 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
         }
     };
 
+    // done 也放行：成片后重新编辑分镜需要补传/换素材（与 storyboard_update、render_start 同口径，仅拦 accepted）
     if ![
         STATUS_DRAFT,
         STATUS_COLLECTING,
         STATUS_READY,
         STATUS_STORYBOARDING,
+        STATUS_DONE,
     ]
     .iter()
     .any(|s| project.status == **s)
@@ -552,23 +675,89 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
         None
     };
 
+    // 同组自动复用（2026-12-29）：
+    // 上传通过后，自动铺到本单内其他「同归一化组名 + 同 kind 且仍为空」的槽位，
+    // 多处槽位指向同一文件（引用绑定不复制），分镜台各段各取各槽，不会用错。
+    // 照片和视频均支持同组复用（T8 探店型 ①④ 门店环境视频共用同一段实拍）；
+    // 已有素材的槽位不覆盖（尊重已上传的不同角度）。
+    let mut auto_reused: Vec<Value> = Vec::new();
+    if validation.status != VALIDATION_REJECT {
+        let src_label = template
+            .segments
+            .iter()
+            .find(|seg| seg.key == segment_key)
+            .and_then(|seg| seg.material_slots.iter().find(|sl| sl.code == slot_code))
+            .map(|sl| normalize_group_label(&sl.label))
+            .unwrap_or_default();
+        if !src_label.is_empty() {
+            let all_materials =
+                ad_store::with_ad_store(|s| s.list_materials(&project_id)).unwrap_or_default();
+            let filled = |seg_key: &str, slot: &str| -> bool {
+                all_materials
+                    .iter()
+                    .any(|m| {
+                        m.segment_key == seg_key
+                            && m.slot_code == slot
+                            && m.validation.status != VALIDATION_REJECT
+                    })
+            };
+            for seg in &template.segments {
+                for sl in &seg.material_slots {
+                    if sl.kind != inserted.kind
+                        || (seg.key == segment_key && sl.code == slot_code)
+                        || normalize_group_label(&sl.label) != src_label
+                        || filled(&seg.key, &sl.code)
+                    {
+                        continue;
+                    }
+                    let record = ProjectMaterial {
+                        id: utils::get_uuid(),
+                        project_id: project_id.clone(),
+                        segment_key: seg.key.clone(),
+                        slot_code: sl.code.clone(),
+                        file_path: file_path.clone(),
+                        original_name: inserted.original_name.clone(),
+                        kind: inserted.kind.clone(),
+                        validation: validation.clone(),
+                        approved: inserted.approved,
+                        created_at: String::new(),
+                        reused_from: Some(inserted.id.clone()),
+                        transcoded_from: inserted.transcoded_from.clone(),
+                        note: Some("同组自动复用".to_string()),
+                    };
+                    if let Ok(m) = ad_store::with_ad_store(|s| s.insert_material(record)) {
+                        auto_reused.push(value!({
+                            "segment_key": seg.key.clone(),
+                            "slot_code": sl.code.clone(),
+                            "slot_label": sl.label.clone(),
+                            "material_id": m.id.clone(),
+                        }));
+                    }
+                }
+            }
+            if !auto_reused.is_empty() {
+                log::info!(
+                    "素材 {} 同组「{}」自动复用到 {} 个槽位",
+                    inserted.id,
+                    src_label,
+                    auto_reused.len()
+                );
+            }
+        }
+    }
+
     let project_value = project_after.map(|p| jv(&p)).unwrap_or(Value::Null);
     let result = value!({
         "material": jv(&inserted),
         "project": project_value,
+        "auto_reused": auto_reused,
     });
     tube_web::response::get_success(&result).unwrap_or(HttpResponse::Ok().finish())
 }
 
 // ===== M2 v3 新增：拍摄清单 / 槽位复用 / 备注求助 / 事实异议 / 文案草稿 / 复核 =====
 
-/// 槽位标签归一化分组：去掉括号补充说明（「人物参考照（主播，单人正脸）」→「人物参考照」）
-fn normalize_group_label(label: &str) -> String {
-    match label.find(|c| c == '（' || c == '(') {
-        Some(pos) => label[..pos].trim().to_string(),
-        None => label.trim().to_string(),
-    }
-}
+// normalize_group_label 已挪到 soma_core::workorder（core 层 check_readiness 也需要同组判定）
 
 /// 槽位规则 → 人话（拍摄清单用）
 fn slot_rule_text(slot: &MaterialSlot) -> String {
@@ -632,52 +821,91 @@ async fn shotlist_get(param: &RequestParameter) -> Result<Value> {
 
     let mut items: Vec<Value> = Vec::new();
     for (kind, group) in &order {
-        let mut slots_json: Vec<Value> = Vec::new();
-        let mut need = 0usize;
-        let mut covered = 0usize;
         let mut rule_text = String::new();
-        // 组内第一个已覆盖槽位作为其余槽位的复用来源（如 T1 的 H1 → H3）
-        let mut reusable_src: Option<(String, String)> = None;
+        // 同组：收集所有槽位信息 (seg_key, seg_title, slot_code, label, current)
+        // 第一个作为主槽位（上传入口），其余作为 shared_with
+        let mut group_slots: Vec<(String, String, String, String, Option<&ProjectMaterial>)> =
+            Vec::new();
         for seg in &template.segments {
             for slot in &seg.material_slots {
                 if slot.kind != *kind || normalize_group_label(&slot.label) != *group {
                     continue;
                 }
-                need += 1;
                 if rule_text.is_empty() {
                     rule_text = slot_rule_text(slot);
                 }
-                let cur = current_of(&seg.key, &slot.code);
-                if cur.is_some() {
-                    covered += 1;
-                    if reusable_src.is_none() {
-                        reusable_src = Some((seg.key.clone(), slot.code.clone()));
-                    }
-                }
-                let reusable_from = if cur.is_none() {
-                    reusable_src.clone()
-                } else {
-                    None
-                };
-                slots_json.push(value!({
-                    "segment_key": seg.key.clone(),
-                    "segment_title": seg.title.clone(),
-                    "slot_code": slot.code.clone(),
-                    "label": slot.label.clone(),
-                    "reusable_from": reusable_from
-                        .map(|(sk, sc)| value!({"segment_key": sk, "slot_code": sc}))
-                        .unwrap_or(Value::Null),
-                    "current": cur
-                        .map(|m| {
-                            value!({
-                                "material_id": m.id.clone(),
-                                "created_at": m.created_at.clone(),
-                                "validation_status": m.validation.status.clone(),
-                            })
-                        })
-                        .unwrap_or(Value::Null),
-                }));
+                group_slots.push((
+                    seg.key.clone(),
+                    seg.title.clone(),
+                    slot.code.clone(),
+                    slot.label.clone(),
+                    current_of(&seg.key, &slot.code),
+                ));
             }
+        }
+        // 同组只需上传一次；current 取同组任意有素材的最新一条
+        let need = 1usize;
+        let covered = if group_slots.iter().any(|(_, _, _, _, cur)| cur.is_some()) {
+            1usize
+        } else {
+            0usize
+        };
+        let group_current = group_slots
+            .iter()
+            .filter_map(|(_, _, _, _, cur)| *cur)
+            .max_by(|a, b| a.created_at.cmp(&b.created_at));
+        let reusable_src = group_slots
+            .iter()
+            .find(|(_, _, _, _, cur)| cur.is_some())
+            .map(|(sk, _, sc, _, _)| (sk.clone(), sc.clone()));
+
+        let mut slots_json: Vec<Value> = Vec::new();
+        if let Some(&(ref main_seg, ref main_title, ref main_code, ref main_label, _)) =
+            group_slots.first()
+        {
+            let shared_with: Vec<Value> = group_slots[1..]
+                .iter()
+                .map(|(sk, st, sc, _, _)| {
+                    value!({
+                        "segment_key": sk.clone(),
+                        "segment_title": st.clone(),
+                        "slot_code": sc.clone(),
+                    })
+                })
+                .collect();
+            let shared_value = if shared_with.is_empty() {
+                Value::Null
+            } else {
+                Value::from(shared_with)
+            };
+            let main_cur = group_slots
+                .first()
+                .and_then(|(_, _, _, _, cur)| *cur);
+            let reusable_from = if main_cur.is_none() {
+                reusable_src
+                    .clone()
+                    .map(|(sk, sc)| value!({"segment_key": sk, "slot_code": sc}))
+                    .unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            slots_json.push(value!({
+                "segment_key": main_seg.clone(),
+                "segment_title": main_title.clone(),
+                "slot_code": main_code.clone(),
+                "label": main_label.clone(),
+                "reusable_from": reusable_from,
+                "current": group_current
+                    .map(|m| {
+                        value!({
+                            "material_id": m.id.clone(),
+                            "created_at": m.created_at.clone(),
+                            "validation_status": m.validation.status.clone(),
+                        })
+                    })
+                    .unwrap_or(Value::Null),
+                "shared_with": shared_value,
+            }));
         }
         items.push(value!({
             "group": group.clone(),
@@ -701,11 +929,13 @@ async fn material_reuse(param: &RequestParameter) -> Result<Value> {
     let project = ad_store::with_ad_store(|s| s.get_project(&project_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", project_id))?;
+    // done 也放行：成片后重新编辑分镜需要调整素材（与 upload_material 同口径，仅拦 accepted）
     if ![
         STATUS_DRAFT,
         STATUS_COLLECTING,
         STATUS_READY,
         STATUS_STORYBOARDING,
+        STATUS_DONE,
     ]
     .iter()
     .any(|s| project.status == **s)
@@ -905,11 +1135,12 @@ async fn try_generate_copies(
     context_note: &str,
     conf: &crate::config::Config,
 ) -> Option<BTreeMap<String, String>> {
+    let note = compliance_forbidden_note();
     let raw = match soma_feature::llm::generate_ad_copies_with_context(
         provider,
         facts_json,
         segments_json,
-        "",
+        &note,
         context_note,
         &conf.app,
     )
@@ -949,6 +1180,128 @@ async fn try_generate_copies(
         map.insert(key, copy);
     }
     Some(map)
+}
+
+// ===== 台词库（2026-12-29）：模板级预设台词，后台增删改 + 分镜台选择 =====
+
+/// 台词库列表（template_id 可空 = 全部）
+async fn copy_preset_list(param: &RequestParameter) -> Result<Value> {
+    let template_id = param.value.get_def_string("template_id", "");
+    let list = ad_store::with_ad_store(|s| s.list_copy_presets(&template_id))
+        .map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "list": list.iter().map(|p| jv(p)).collect::<Vec<Value>>(),
+        "total": list.len(),
+    }))
+}
+
+/// 保存台词库（id 为空 = 新增，否则更新）
+async fn copy_preset_save(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let template_id = param.value.get_def_string("template_id", "");
+    let name = param.value.get_def_string("name", "").trim().to_string();
+    let note = param.value.get_def_string("note", "").trim().to_string();
+    let is_default = param
+        .value
+        .get("is_default")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let sort_order = param
+        .value
+        .get("sort_order")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0) as i32;
+    let values = extract_string_map(param, "values");
+    if name.is_empty() {
+        return Err(error!("请填写台词库名称"));
+    }
+    let existing = if id.is_empty() {
+        None
+    } else {
+        ad_store::with_ad_store(|s| s.get_copy_preset(&id)).map_err(|e| error!("{}", e))?
+    };
+    let tid = if !template_id.is_empty() {
+        template_id
+    } else {
+        existing
+            .as_ref()
+            .map(|p| p.template_id.clone())
+            .unwrap_or_default()
+    };
+    if tid.is_empty() {
+        return Err(error!("缺少 template_id"));
+    }
+    if ad_store::with_ad_store(|s| s.get_template(&tid))
+        .map_err(|e| error!("{}", e))?
+        .is_none()
+    {
+        return Err(error!("模板 {} 不存在", tid));
+    }
+    let clean_values: BTreeMap<String, String> = values
+        .into_iter()
+        .filter(|(_, v)| !v.trim().is_empty())
+        .collect();
+    if clean_values.is_empty() {
+        return Err(error!("请至少填写一句台词"));
+    }
+    // v1.4.13（2026-12-29 台词库评审）：台词库保存也要过合规禁词，防止后台把功效承诺写进台词库
+    for (k, v) in &clean_values {
+        if let Some(w) = find_compliance_violation(v) {
+            return Err(error!(
+                "字段 {} 含违规用语「{}」，请改为体验式描述后再保存",
+                k, w
+            ));
+        }
+    }
+    let preset = CopyPreset {
+        id: if id.is_empty() {
+            utils::get_uuid()
+        } else {
+            id
+        },
+        template_id: tid,
+        name,
+        note,
+        values: clean_values,
+        is_default,
+        sort_order,
+        created_at: existing.map(|p| p.created_at).unwrap_or_default(),
+        updated_at: String::new(),
+    };
+    let saved =
+        ad_store::with_ad_store(|s| s.save_copy_preset(&preset)).map_err(|e| error!("{}", e))?;
+    Ok(value!(jv(&saved)))
+}
+
+/// 删除台词库（已套用的工作单 copy_values 保留原样，不回溯清空）
+async fn copy_preset_delete(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let ok = ad_store::with_ad_store(|s| s.delete_copy_preset(&id)).map_err(|e| error!("{}", e))?;
+    Ok(value!({ "ok": ok }))
+}
+
+/// 分镜台套用台词库：整单覆盖该套台词（手写修改会被覆盖，前端弹确认）
+async fn copy_apply_preset(param: &RequestParameter) -> Result<Value> {
+    let project_id = param.value.get_def_string("project_id", "");
+    let preset_id = param.value.get_def_string("preset_id", "");
+    let mut project = ad_store::with_ad_store(|s| s.get_project(&project_id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("工作单 {} 不存在", project_id))?;
+    let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
+    let preset = ad_store::with_ad_store(|s| s.get_copy_preset(&preset_id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("台词库 {} 不存在", preset_id))?;
+    if preset.template_id != project.template_id {
+        return Err(error!("该台词库不属于当前工作单的模板"));
+    }
+    let applied = apply_preset_to_project(&mut project, &preset, &template);
+    ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "project": jv(&project),
+        "applied": applied,
+        "preset_id": preset.id,
+        "preset_name": preset.name,
+    }))
 }
 
 /// 文案草稿生成（v3 §5.5）：一次 LLM 调用出全部段落，只填空白/可覆盖字段；
@@ -1128,6 +1481,15 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         if text.is_empty() {
             continue;
         }
+        // v1.4.13（2026-12-29 台词库评审）：LLM 草稿也过合规禁词——命中即不保存并提示重试/手改，
+        // 与 prompt 约束形成双保险（prompt 可能被模型忽略）
+        if let Some(w) = find_compliance_violation(&text) {
+            warnings.push(format!(
+                "「{}」生成结果含禁用词「{}」，已跳过未保存（可重试或手改）",
+                label, w
+            ));
+            continue;
+        }
         let n = count_copy_chars(&text);
         if n > *budget as usize {
             warnings.push(format!(
@@ -1156,6 +1518,24 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
             "{} 段未生成草稿，可重试或手写",
             targets.len() - filled
         ));
+    }
+
+    // 成本流水：LLM 台词生成记一笔（filled>0 才记）。
+    // LLM 消耗是 token 而非积分，unit_cost=0 只记次数/填充数；token 级计量待 ai_llm_kit 暴露 usage 后接入
+    if filled > 0 {
+        let detail = serde_json::json!({
+            "provider": provider,
+            "mode": if only_seg.is_empty() { "whole" } else { "segment" },
+            "only_seg": only_seg,
+            "targets": targets.len(),
+            "filled": filled,
+            "char_count": project.copy_values.values().map(|v| v.chars().count()).sum::<usize>(),
+        });
+        if let Err(e) = ad_store::with_ad_store(|s| {
+            s.insert_cost_ledger(&id, None, None, "llm_copy", filled as i64, 0, &detail)
+        }) {
+            log::warn!("工作单 {} LLM 台词成本流水写入失败: {}", id, e);
+        }
     }
 
     ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
@@ -1372,17 +1752,55 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         );
     }
 
+    // 成本汇总 + 发布记录：挂到分镜台返回，前端工作单详情页可直接展示（v5.5）
+    let cost_total = ad_store::with_ad_store(|s| s.sum_cost_ledger(&project.id)).unwrap_or(0);
+    let cost_breakdown =
+        ad_store::with_ad_store(|s| s.cost_ledger_breakdown(&project.id)).unwrap_or_default();
+    let cost_items: Vec<Value> = cost_breakdown
+        .iter()
+        .map(|(item, qty, cost)| value!({ "item": item, "quantity": qty, "total_cost": cost }))
+        .collect();
+    let publishes = ad_store::with_ad_store(|s| s.list_publishes(&project.id)).unwrap_or_default();
+
+    // 2026-12-29：台词库（按当前事实字段渲染占位符）——分镜台「台词库」选择器数据
+    let preset_list = ad_store::with_ad_store(|s| s.list_copy_presets(&template.id))
+        .map_err(|e| error!("{}", e))?;
+    let preset_items: Vec<serde_json::Value> = preset_list
+        .iter()
+        .map(|p| {
+            let values: BTreeMap<String, String> = p
+                .values
+                .iter()
+                .map(|(k, v)| (k.clone(), render_copy_with_facts(v, &project.fact_values)))
+                .collect();
+            serde_json::json!({
+                "id": p.id,
+                "name": p.name,
+                "note": p.note,
+                "is_default": p.is_default,
+                "values": values,
+            })
+        })
+        .collect();
+
     Ok(value!({
         "project": jv(&project),
         "template": jv(&template),
         "materials": materials.iter().map(|m| jv(m)).collect::<Vec<Value>>(),
         "missing": missing,
+        "presets": jv(&preset_items),
         "storyboard": {
             "aspect_ratio": project.effective_aspect_ratio().to_string(),
+            "video_quality": project.effective_video_quality().to_string(),
             "segments": segment_views,
             "blockers": blockers,
             "warnings": warnings,
         },
+        "cost_summary": {
+            "total_cost": cost_total,
+            "items": cost_items,
+        },
+        "publishes": publishes.iter().map(|p| jv(p)).collect::<Vec<Value>>(),
     }))
 }
 
@@ -1466,7 +1884,8 @@ async fn segment_generate(param: &RequestParameter) -> Result<Value> {
     let project = ad_store::with_ad_store(|s| s.get_project(&id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
-    if ![STATUS_READY, STATUS_STORYBOARDING]
+    // done 也允许：成片后重新编辑分镜需要重跑 AI 段（打回链路依赖）；rendering 期间有活跃渲染，不放行
+    if ![STATUS_READY, STATUS_STORYBOARDING, STATUS_DONE]
         .iter()
         .any(|s| project.status == **s)
     {
@@ -1568,4 +1987,103 @@ async fn review_submit(param: &RequestParameter) -> Result<Value> {
         "review": jv(&review),
         "project": jv(&project),
     }))
+}
+
+/// 记录一次成片发布（accepted 之后投放到渠道）
+///
+/// 参数：project_id / run_id / channel / external_id? / publish_url? / remark?
+async fn publish_create(param: &RequestParameter) -> Result<Value> {
+    let project_id = param.value.get_def_string("project_id", "");
+    let run_id = param.value.get_def_string("run_id", "");
+    let channel = param.value.get_def_string("channel", "");
+    if project_id.is_empty() || run_id.is_empty() || channel.is_empty() {
+        return Err(error!("project_id / run_id / channel 不能为空"));
+    }
+    let now = chrono::Utc::now().to_rfc3339();
+    let p = soma_core::render::AdPublish {
+        id: soma_core::utils::get_uuid(),
+        project_id: project_id.clone(),
+        run_id,
+        channel,
+        external_id: opt_str(param, "external_id"),
+        publish_url: opt_str(param, "publish_url"),
+        status: soma_core::render::PUBLISH_STATUS_PUBLISHED.to_string(),
+        published_at: opt_str(param, "published_at").or(Some(now.clone())),
+        metrics_json: None,
+        remark: opt_str(param, "remark"),
+        created_at: now.clone(),
+        updated_at: now,
+    };
+    ad_store::with_ad_store(|s| s.insert_publish(&p)).map_err(|e| error!("{}", e))?;
+    Ok(value!({ "publish": jv(&p) }))
+}
+
+/// 工作单发布记录列表（新 → 旧）
+async fn publish_list(param: &RequestParameter) -> Result<Value> {
+    let project_id = param.value.get_def_string("project_id", "");
+    if project_id.is_empty() {
+        return Err(error!("project_id 不能为空"));
+    }
+    let list =
+        ad_store::with_ad_store(|s| s.list_publishes(&project_id)).map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "list": list.iter().map(|p| jv(p)).collect::<Vec<Value>>(),
+        "total": list.len(),
+    }))
+}
+
+/// 回填发布记录（仅回流指标/备注；状态变更如下架请走 publish_create 追加新行）
+///
+/// 参数：id / metrics_json? / remark? / publish_url?
+async fn publish_update(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    if id.is_empty() {
+        return Err(error!("id 不能为空"));
+    }
+    let mut p = ad_store::with_ad_store(|s| s.get_publish(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("发布记录 {} 不存在", id))?;
+    if let Some(m) = opt_str(param, "metrics_json") {
+        p.metrics_json = Some(m);
+    }
+    if let Some(r) = opt_str(param, "remark") {
+        p.remark = Some(r);
+    }
+    if let Some(u) = opt_str(param, "publish_url") {
+        p.publish_url = Some(u);
+    }
+    p.updated_at = chrono::Utc::now().to_rfc3339();
+    ad_store::with_ad_store(|s| s.update_publish(&p)).map_err(|e| error!("{}", e))?;
+    Ok(value!({ "publish": jv(&p) }))
+}
+
+/// 工作单成本汇总（积分总额 + 按 item 明细）
+async fn cost_summary(param: &RequestParameter) -> Result<Value> {
+    let project_id = param.value.get_def_string("project_id", "");
+    if project_id.is_empty() {
+        return Err(error!("project_id 不能为空"));
+    }
+    let total =
+        ad_store::with_ad_store(|s| s.sum_cost_ledger(&project_id)).map_err(|e| error!("{}", e))?;
+    let breakdown = ad_store::with_ad_store(|s| s.cost_ledger_breakdown(&project_id))
+        .map_err(|e| error!("{}", e))?;
+    let items: Vec<Value> = breakdown
+        .iter()
+        .map(|(item, qty, cost)| value!({ "item": item, "quantity": qty, "total_cost": cost }))
+        .collect();
+    Ok(value!({
+        "project_id": project_id,
+        "total_cost": total,
+        "items": items,
+    }))
+}
+
+/// 从请求参数取可选字符串（非空才返回 Some）
+fn opt_str(param: &RequestParameter, key: &str) -> Option<String> {
+    let s = param.value.get_def_string(key, "");
+    if s.trim().is_empty() {
+        None
+    } else {
+        Some(s)
+    }
 }
