@@ -394,6 +394,15 @@ pub struct AppSection {
     pub ad_tts_voice: Option<String>,
     /// 广告旁白 TTS 提供商（edge = edge-tts 在线合成；vidu = Vidu 云端声音克隆，复用 vidu_video_api_key，参考①口播段 Vidu 原声，全片音色统一，无需自建 GPU；voice_clone = AutoDL CosyVoice2 自建克隆（旧路径）；缺省 edge）
     pub ad_tts_provider: Option<String>,
+    /// 广告旁白语速倍率（0.5~2，1.0 为正常语速；Vidu 走 voice_setting_speed，edge 走 rate；缺省 1.0）
+    pub ad_tts_speed: Option<f32>,
+    /// 广告旁白环境音垫底增益（0~5，缺省 0 = 关闭）：source=tts 的段把段视频
+    /// 的 Vidu 原声放大后垫在旁白下面增强氛围感；源电平很低（均值 -41~-50dB），
+    /// 建议 2~4（≈ +6~12dB）
+    pub ad_ambient_volume: Option<f32>,
+    /// Vidu 已克隆音色 id（可选）：指定后跳过克隆环节直接用该音色合成旁白，零克隆费；
+    /// 注意 Vidu 复刻音色为临时音色，168h 未通过 TTS 调用即删除（每次渲染自然续期）
+    pub vidu_clone_voice_id: Option<String>,
 }
 
 /// Whisper 语音识别模型配置

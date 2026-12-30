@@ -492,6 +492,8 @@ pub struct MediaProbe {
     pub height: u32,
     /// 时长（秒）；图片为 None
     pub duration_secs: Option<f64>,
+    /// 是否含音频流（探测环境音垫底可用性用）
+    pub has_audio: bool,
 }
 
 /// 用 ffprobe 探测媒体文件（图片/视频通用），自动处理旋转元数据
@@ -586,6 +588,10 @@ fn probe_media_impl(path: &str) -> Result<MediaProbe, String> {
         width,
         height,
         duration_secs,
+        has_audio: json["streams"]
+            .as_array()
+            .map(|s| s.iter().any(|st| st["codec_type"] == "audio"))
+            .unwrap_or(false),
     })
 }
 
@@ -1510,7 +1516,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t8_beauty_visit".to_string(),
         name: "T8 美肤探店型".to_string(),
-        version: "2.2.2".to_string(),
+        version: "2.2.4".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         segments: vec![
@@ -1549,7 +1555,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
                 fact_fields: vec![],
                 copy_fields: vec![tpl_copy("enter_narration", "进店旁白", 14)],
                 prompt_template: Some(
-                    "真实抖音风格生活短视频。以 [@图1] 的前台/室内环境为背景，镜头模拟跟拍视角缓慢推进，展示前台接待台、店内招牌与陈设，明亮整洁，白天自然光，无人物出镜或人物次要，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。店招文字保持与参考照一致，不得篡改或重新生成。".to_string(),
+                    "真实抖音风格生活短视频。镜头从店门口朝向店内缓慢平稳前推（第一人称步入视角，移动速度慢、画面稳定），逐渐靠近 [@图1] 的前台接待区，陈设细节由远及近逐渐清晰，店内环境、陈设与 [@图1] 严格一致，明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面仅有极轻微手持晃动，浅景深，氛围温馨可信。店招与陈设文字保持模糊不可读，不得篡改。禁止生成任何文字、字幕、UI元素、水印、按钮、直播界面、购物车图标，画面中不得出现任何新文字或清晰数字。".to_string(),
                 ),
                 tts_copy_key: Some("enter_narration".to_string()),
                 narrative_perspective: Some(
@@ -1570,7 +1576,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
                 ],
                 copy_fields: vec![tpl_copy("quality_pitch", "品质旁白", 12)],
                 prompt_template: Some(
-                    "真实抖音风格生活短视频。以 [@图1] 的产品为主体做近景特写，镜头俯拍或平视缓慢推近，展示包装细节与质感，背景虚化，光线柔和自然，无人物出镜或手部次要，产品外观与 [@图1] 严格一致，手机竖屏拍摄，画面有轻微手持晃动，浅景深。禁止生成任何文字、字幕、UI元素、水印、按钮、直播界面、购物车图标，画面中除参考照产品包装已有文字外不得出现任何新文字或界面元素。".to_string(),
+                    "真实抖音风格生活短视频。一只女性的手自然入画，拿起 [@图1] 的产品，缓慢翻转展示包装细节与质感，随后轻轻放回台面，动作轻柔真实，背景虚化，光线柔和自然，人物仅手部出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深。产品外观与 [@图1] 严格一致，包装上已有文字保持原样，不得出现任何新文字。禁止生成任何文字、字幕、UI元素、水印、按钮、直播界面、购物车图标，画面中除参考照产品包装已有文字外不得出现任何新文字或界面元素。瓶罐类只允许面霜罐等广口容器，不得出现泵头按压瓶、滴管瓶、药瓶、针管等医疗感物品。".to_string(),
                 ),
                 tts_copy_key: Some("quality_pitch".to_string()),
                 narrative_perspective: Some(
@@ -1703,6 +1709,12 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
 ///   （「Zaccu Jales」），价目文字由 {price_info} 后期花字承载，画面中牌匾文字保持模糊不可读
 /// v2.2.2（2026-12-30）：⑤价格段禁泵头瓶/药瓶意象——禁文字后画面仍出现两只泵头玻璃瓶
 ///   （用户反馈"还有药水瓶"），改列举美容院陈设（价目册/宣传单页/绿植/毛巾/面霜罐广口容器）
+/// v2.2.3（2026-12-30）：③产品段改「事件镜头」——对标实拍探店片（镜头内有动作事件），
+///   静物摆拍改为手部入画拿起产品翻转展示后放回（实测 2 版手部自然、产品还原、约束全守住），
+///   解决「分镜间跳跃感」中镜头内无事件的问题（段间黑场同期在渲染层去除）
+/// v2.2.4（2026-12-30）：②进店段改「单事件镜头」——原「跟拍推进+展示陈设」信息过载，
+///   3 秒装不下导致画面晃动看不清陈设、甚至跑到别的场景（实测 2 版均跑偏）；
+///   改单一事件「缓慢平稳前推靠近前台」+ 强化环境还原与画面稳定约束（实测 2 版还原度高）
 /// 对标参考视频标准模式：定位开场→进店→品质→规范→护理×2→价格→CTA
 pub fn t8_beauty_copy_presets_seed() -> Vec<CopyPreset> {
     let tid = "t8_beauty_visit";

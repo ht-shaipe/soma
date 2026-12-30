@@ -86,6 +86,33 @@ fn ad_tts_provider() -> String {
         .unwrap_or_else(|| "edge".to_string())
 }
 
+/// 旁白语速倍率（ad_tts_speed，0.5~2，缺省 1.0）；越界值自动夹取
+fn ad_tts_speed() -> f64 {
+    let v = crate::config::Config::get()
+        .app
+        .app
+        .ad_tts_speed
+        .unwrap_or(1.0) as f64;
+    v.clamp(0.5, 2.0)
+}
+
+/// 环境音垫底音量（ad_ambient_volume，线性增益 0~5，缺省 0 = 关闭）；
+/// 仅当段视频存在音轨时启用（探测无音轨/占位段返回 None，混音自动跳过）。
+/// 注意 Vidu 环境声源电平很低（均值 -41~-50dB），0.12 这类压低值等于无声，
+/// 需要放大到 2~4（≈ +6~12dB）才有垫底感（2026-12-30 实测）
+fn ambient_volume_for(video_path: &str, has_audio: bool) -> Option<f32> {
+    let v = crate::config::Config::get()
+        .app
+        .app
+        .ad_ambient_volume
+        .unwrap_or(0.0)
+        .clamp(0.0, 5.0);
+    if v <= 0.0 || video_path.is_empty() || !has_audio {
+        return None;
+    }
+    Some(v)
+}
+
 /// 声音克隆参考音频：从①口播段（visit_open）最新生成视频提取 Vidu 原声（16k 单声道 wav）。
 /// 用户偏好 Vidu 音色（2026-12-30）：②-⑤旁白克隆同款音色实现全片声音统一；
 /// 提取失败返回 None（渲染时回退 edge-tts，不阻塞出片）
@@ -239,6 +266,19 @@ fn ensure_vidu_voice(ffmpeg_bin: &str, project_id: &str, audio_dir: &Path) -> Op
         log::warn!("vidu_video_api_key 未配置，无法走 Vidu 声音克隆");
         return None;
     }
+    // 0. 配置直接指定已有音色：跳过克隆环节，零克隆费
+    //    （Vidu 复刻音色 168h 未用即删，每次渲染的 TTS 调用天然续期）
+    if let Some(vid) = conf
+        .app
+        .app
+        .vidu_clone_voice_id
+        .as_ref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+    {
+        log::info!("Vidu 旁白使用配置指定音色 {}（跳过克隆）", vid);
+        return Some(vid.to_string());
+    }
     // 1. 缓存命中（6.5 天内）直接复用——命中时不需提取参考音频，零成本
     let cache_path = vidu_voice_cache_path();
     let mut cache = soma_tts::vidu_tts::read_voice_cache(&cache_path);
@@ -382,7 +422,7 @@ fn build_plan(
     let mut ai_count = 0usize;
     let mut offset = 0.0_f64;
 
-    for seg in &template.segments {
+    for (seg_idx, seg) in template.segments.iter().enumerate() {
         let target = seg.target_duration_secs;
         let record = seg_by_key.get(seg.key.as_str()).copied();
 
@@ -443,11 +483,15 @@ fn build_plan(
         };
 
         // ── 源时长与补拍判定 ──
+        let mut video_has_audio = false;
         let source_duration = if video_path.is_empty() {
             None
         } else {
             match soma_core::workorder::probe_media(&video_path) {
-                Ok(p) => p.duration_secs,
+                Ok(p) => {
+                    video_has_audio = p.has_audio;
+                    p.duration_secs
+                }
                 Err(e) => {
                     blockers.push(format!("段「{}」素材无法读取：{}", seg.title, e));
                     None
@@ -541,6 +585,8 @@ fn build_plan(
                 tts_path: None,
                 delay_ms: 200,
                 volume: 1.0,
+                // 环境音垫底：段视频的 Vidu 原声（店内环境声）压低混在旁白下
+                ambient_volume: ambient_volume_for(&video_path, video_has_audio),
             }
         } else {
             SegmentAudioPlan {
@@ -550,6 +596,7 @@ fn build_plan(
                 tts_path: None,
                 delay_ms: 0,
                 volume: 1.0,
+                ambient_volume: None,
             }
         };
 
@@ -600,8 +647,15 @@ fn build_plan(
             subtitles,
             title_overlays,
             endcard_png: None,
-            fade_in_secs: 0.2,
-            fade_out_secs: 0.25,
+            // 段间硬切（参考实拍探店片节奏）：仅全片首段淡入、末段淡出；此前每段
+            // 0.2s 淡入 + 0.25s 淡出造成段间黑场闪烁（每 3s 一次，17.5s 片子黑 2.7s），
+            // 是「不连贯/跳跃感」的最大来源（2026-12-30 用户反馈实锤帧证据）
+            fade_in_secs: if seg_idx == 0 { 0.2 } else { 0.0 },
+            fade_out_secs: if seg_idx == template.segments.len() - 1 {
+                0.25
+            } else {
+                0.0
+            },
         });
         offset += target;
     }
@@ -832,6 +886,19 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
     // 旁白路由（2026-12-30）：ad_tts_provider=vidu 走 Vidu 云端克隆（参考①口播段
     // Vidu 原声，全片音色统一，无需自建 GPU）；voice_clone 走 AutoDL CosyVoice2
     // （旧路径）；缺省 edge。克隆不可用时自动回退 edge-tts。
+    // 注意：ad_tts_provider 必须写在 conf/config.toml 的 [app] 段内（2026-12-30 实测：
+    // 写到文件末尾会落入 [digital_human.live2d] 段，读不到时静默默认 edge）
+    log::info!(
+        "旁白 TTS 提供商解析结果: {}（语速 {:.2}，环境音垫底 {}）",
+        ad_tts_provider(),
+        ad_tts_speed(),
+        conf
+            .app
+            .app
+            .ad_ambient_volume
+            .map(|v| format!("{:.2}", v))
+            .unwrap_or_else(|| "0（关）".into())
+    );
     let (vidu_voice_id, clone_ctx) = match ad_tts_provider().as_str() {
         "vidu" => {
             let v = ensure_vidu_voice(&conf.app.get_ffmpeg_binary(), &plan.project_id, &audio_dir);
@@ -893,7 +960,16 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
                     .unwrap_or_else(tts_voice);
                 // 台词字段显式指定音色（对话段换角色音色）时不用克隆，走 edge-tts
                 let route = if line.voice.is_some() { TtsRoute::Edge } else { tts_route };
+                let fp = tts_fingerprint(&route, &voice, &line.text);
+                if tts_cache_hit(&out, &fp) {
+                    line_paths.push(out);
+                    continue;
+                }
                 match synthesize_tts(&line.text, &voice, &out, &route) {
+                    Ok(_) => {
+                        tts_cache_save(&out, &fp);
+                        line_paths.push(out);
+                    }
                     Ok(_) => line_paths.push(out),
                     Err(e) => {
                         fail_render(
@@ -937,8 +1013,16 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             .join(format!("{}.tts.mp3", plan.segments[idx].segment_key))
             .to_string_lossy()
             .to_string();
+        let fp = tts_fingerprint(&tts_route, &tts_voice(), &text);
+        if tts_cache_hit(&out, &fp) {
+            plan.segments[idx].audio.tts_path = Some(out);
+            continue;
+        }
         match synthesize_tts(&text, &tts_voice(), &out, &tts_route) {
-            Ok(_) => plan.segments[idx].audio.tts_path = Some(out),
+            Ok(_) => {
+                tts_cache_save(&out, &fp);
+                plan.segments[idx].audio.tts_path = Some(out);
+            }
             Err(e) => {
                 fail_render(
                     run_id,
@@ -1143,6 +1227,36 @@ enum TtsRoute<'a> {
     Vidu(&'a str),
 }
 
+/// TTS 产物缓存指纹：提供商路由+音色+语速+台词任一变化都视为失效
+fn tts_fingerprint(route: &TtsRoute, voice: &str, text: &str) -> String {
+    let route_key = match route {
+        TtsRoute::Edge => "edge".to_string(),
+        TtsRoute::AutoDl((ref_audio, _)) => format!("autodl:{}", ref_audio),
+        TtsRoute::Vidu(v) => format!("vidu:{}", v),
+    };
+    format!("{}|{}|{:.2}|{}", route_key, voice, ad_tts_speed(), text)
+}
+
+/// TTS 产物缓存命中：产物存在且指纹一致时跳过合成（省 TTS 积分——2026-12-30
+/// 每次重渲染都白扣 4×10 积分的教训）。指纹落在 `{out}.meta.json`
+fn tts_cache_hit(out: &str, fingerprint: &str) -> bool {
+    if !Path::new(out).exists() {
+        let _ = std::fs::remove_file(format!("{}.meta.json", out));
+        return false;
+    }
+    let saved = std::fs::read_to_string(format!("{}.meta.json", out)).unwrap_or_default();
+    if saved.trim() == fingerprint {
+        log::info!("TTS 产物缓存命中，跳过合成（零积分）：{}", out);
+        return true;
+    }
+    false
+}
+
+/// 合成成功后写缓存指纹
+fn tts_cache_save(out: &str, fingerprint: &str) {
+    let _ = std::fs::write(format!("{}.meta.json", out), fingerprint);
+}
+
 /// 旁白 TTS：按路由合成；克隆路径失败自动回退 edge-tts，保证渲染不因单一
 /// 音源故障整单报废
 fn synthesize_tts(
@@ -1246,7 +1360,7 @@ fn synthesize_tts_vidu(text: &str, voice_id: &str, output: &str) -> Result<(), S
             std::thread::sleep(std::time::Duration::from_secs(2));
             log::warn!("Vidu 语音合成第 {} 次重试（音色 {}）", attempt, voice_id);
         }
-        match bridge(vv.synthesize_to_file(voice_id, text, output)) {
+        match bridge(vv.synthesize_to_file(voice_id, text, ad_tts_speed(), output)) {
             Ok(Ok(credits)) => {
                 log::info!("Vidu 语音合成完成（{} 积分）：{}", credits, output);
                 if Path::new(output).exists() {
@@ -1280,7 +1394,7 @@ fn synthesize_tts_edge(text: &str, voice: &str, output: &str) -> Result<(), Soma
         }
         // bridge 返回 Result<Result<TtsResult>>：外层是 runtime 失败，内层是合成失败
         let inner = match bridge(soma_tts::provider::SomaTtsProvider::synthesize(
-            &tts, text, &voice, 1.0, &path,
+            &tts, text, &voice, ad_tts_speed() as f32, &path,
         )) {
             Ok(inner) => inner,
             Err(e) => {

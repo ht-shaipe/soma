@@ -79,6 +79,7 @@ fn seg(key: &str, title: &str, path: &Path, png: &Path, offset_hint: f64) -> Seg
             tts_path: None,
             delay_ms: 0,
             volume: 1.0,
+            ambient_volume: None,
         },
         subtitles: vec![SubtitleCue {
             text: "测试字幕".to_string(),

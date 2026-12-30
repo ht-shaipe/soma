@@ -117,6 +117,11 @@ pub struct SegmentAudioPlan {
     /// 音量倍率（1.0 原声）
     #[serde(default = "one_f32")]
     pub volume: f32,
+    /// 环境音垫底增益（0~5；仅 source=tts 时生效：把段视频的 Vidu 原声放大
+    /// 混在旁白下面，增加店内氛围感；None/0 = 关闭。视频无音轨时自动跳过。
+    /// 注意源电平很低（均值 -41~-50dB），实测 2~4 才有垫底感）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ambient_volume: Option<f32>,
 }
 
 fn one_f32() -> f32 {
@@ -576,6 +581,7 @@ mod tests {
                         tts_path: None,
                         delay_ms: 0,
                         volume: 1.0,
+                        ambient_volume: None,
                     },
                     subtitles: vec![],
                     title_overlays: vec![],
@@ -599,6 +605,7 @@ mod tests {
                         tts_path: None,
                         delay_ms: 0,
                         volume: 1.0,
+                        ambient_volume: None,
                     },
                     subtitles: vec![],
                     title_overlays: vec![],

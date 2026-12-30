@@ -193,10 +193,12 @@ impl ViduVoice {
     }
 
     /// 语音合成：用指定音色（官方或克隆）朗读文本，下载音频到 output
+    /// speed：语速倍率，0.5~2（官方 voice_setting_speed，1.0 为正常语速）
     pub async fn synthesize_to_file(
         &self,
         voice_id: &str,
         text: &str,
+        speed: f64,
         output: &str,
     ) -> Result<i64, String> {
         let resp = self
@@ -206,6 +208,7 @@ impl ViduVoice {
             .json(&serde_json::json!({
                 "text": text,
                 "voice_setting_voice_id": voice_id,
+                "voice_setting_speed": speed,
             }))
             .timeout(std::time::Duration::from_secs(120))
             .send()

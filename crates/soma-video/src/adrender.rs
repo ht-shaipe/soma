@@ -327,6 +327,22 @@ pub fn extract_segment_audio(
         return render_silence(ff, target, output);
     }
 
+    let ambient = seg.audio.ambient_volume.unwrap_or(0.0).clamp(0.0, 5.0);
+    if seg.audio.source == AUDIO_SOURCE_TTS && ambient > 0.0 {
+        // 环境音垫底：段视频原声（Vidu 环境声/实拍环境声）压低混在 TTS 旁白下面。
+        // 生成失败（如源视频音轨损坏）自动降级回纯旁白，不阻塞渲染。
+        match extract_segment_audio_with_ambient(ff, seg, offset_secs, ambient, output) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                log::warn!(
+                    "段「{}」环境音垫底混音失败，降级为纯旁白：{}",
+                    seg.title,
+                    e
+                );
+            }
+        }
+    }
+
     let (input, speed) = if seg.audio.source == AUDIO_SOURCE_TTS {
         let path =
             seg.audio.tts_path.clone().ok_or_else(|| {
@@ -360,6 +376,65 @@ pub fn extract_segment_audio(
         "-vn".into(),
         "-af".into(),
         af,
+        "-ac".into(),
+        "2".into(),
+        "-ar".into(),
+        "48000".into(),
+        "-c:a".into(),
+        "pcm_s16le".into(),
+        "-t".into(),
+        format!("{:.3}", offset_secs + target),
+        output.into(),
+    ];
+    run(ff, &args)
+}
+
+/// 带环境音垫底的 TTS 段混音：[0]=TTS 旁白（响度归一+段内延迟），
+/// [1]=段视频原声（压低到 ambient_volume，从段起点铺满全段），amix 叠加
+/// （normalize=0 不衰减，保持旁白响度与 QC 断言口径一致）
+fn extract_segment_audio_with_ambient(
+    ff: &Ffmpeg,
+    seg: &SegmentRenderPlan,
+    offset_secs: f64,
+    ambient_volume: f32,
+    output: &str,
+) -> Result<(), SomaError> {
+    let tts_path = seg.audio.tts_path.clone().ok_or_else(|| {
+        SomaError::Ffmpeg(format!("段 {} 缺少 TTS 产物", seg.segment_key))
+    })?;
+    if seg.video_path.is_empty() {
+        return Err(SomaError::Ffmpeg("段视频路径为空".into()));
+    }
+    ensure_parent(output)?;
+    let target = seg.target_duration_secs;
+    let delay_ms = (offset_secs * 1000.0) as u32 + seg.audio.delay_ms;
+    let amb_delay_ms = (offset_secs * 1000.0) as u32;
+    let volume = seg.audio.volume.clamp(0.0, 2.0);
+
+    let filter = format!(
+        "[0:a]loudnorm=I=-16:TP=-1.5:LRA=11,volume={v:.3},\
+         aresample=48000,apad,atrim=0:{t:.3},adelay={d}|{d}[tts];\
+         [1:a]aresample=48000,volume={a:.3},apad,atrim=0:{t:.3},\
+         adelay={ad}|{ad}[amb];\
+         [tts][amb]amix=inputs=2:duration=longest:normalize=0[out]",
+        v = volume,
+        t = target,
+        d = delay_ms,
+        a = ambient_volume,
+        ad = amb_delay_ms,
+    );
+
+    let args: Vec<String> = vec![
+        "-y".into(),
+        "-i".into(),
+        tts_path,
+        "-i".into(),
+        seg.video_path.clone(),
+        "-vn".into(),
+        "-filter_complex".into(),
+        filter,
+        "-map".into(),
+        "[out]".into(),
         "-ac".into(),
         "2".into(),
         "-ar".into(),
