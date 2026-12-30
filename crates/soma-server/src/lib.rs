@@ -11,6 +11,8 @@ use tube::Error;
 #[macro_use]
 extern crate lazy_static;
 
+/// 广告工作单存储模块 - 剧本驱动短视频生产的模板/工作单/素材持久化
+pub mod ad_store;
 /// 配置模块 - 全局配置加载、缓存与读取
 pub mod config;
 /// 请求处理器模块 - 各类 API 的具体处理逻辑

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 526" width="100%" role="img">
+  <title>广告工厂 13 步闭环流程</title>
+  <desc>从开单到 accepted 归档的 13 个步骤，含单段重生成与打回两条橙色虚线回环。</desc>
+  <defs>
+    <marker id="arrowhead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+  </defs>
+  <g font-family="'PingFang SC','Microsoft YaHei',sans-serif">
+    <g>
+      <rect x="38" y="50" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="56" cy="72" r="10" fill="#2563eb"/>
+      <text x="56" y="76" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">1</text>
+      <text x="160" y="76" text-anchor="end" font-size="11" fill="#6b7280">运营</text>
+      <text x="50" y="98" font-size="12" font-weight="500" fill="#1f2937">选模板开单</text>
+      <text x="50" y="116" font-size="11" fill="#6b7280">选模板或复制</text>
+      <text x="50" y="131" font-size="11" fill="#6b7280">历史单（事实预填）</text>
+    </g>
+    <g>
+      <rect x="194" y="50" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="212" cy="72" r="10" fill="#2563eb"/>
+      <text x="212" y="76" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">2</text>
+      <text x="316" y="76" text-anchor="end" font-size="11" fill="#6b7280">系统</text>
+      <text x="206" y="98" font-size="12" font-weight="500" fill="#1f2937">生成拍摄清单</text>
+      <text x="206" y="116" font-size="11" fill="#6b7280">按拍摄物去重组</text>
+      <text x="206" y="131" font-size="11" fill="#6b7280">链接/二维码发业务员</text>
+    </g>
+    <g>
+      <rect x="350" y="50" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="368" cy="72" r="10" fill="#0d9488"/>
+      <text x="368" y="76" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">3</text>
+      <text x="472" y="76" text-anchor="end" font-size="11" fill="#6b7280">业务员</text>
+      <text x="362" y="98" font-size="12" font-weight="500" fill="#1f2937">拍摄上传</text>
+      <text x="362" y="116" font-size="11" fill="#6b7280">转码无感 · 硬校验</text>
+      <text x="362" y="131" font-size="11" fill="#6b7280">槽位复用 · 备注求助</text>
+    </g>
+    <g>
+      <rect x="506" y="50" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="524" cy="72" r="10" fill="#0d9488"/>
+      <text x="524" y="76" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">4</text>
+      <text x="628" y="76" text-anchor="end" font-size="11" fill="#6b7280">业务员</text>
+      <text x="518" y="98" font-size="12" font-weight="500" fill="#1f2937">填事实 → ready</text>
+      <text x="518" y="116" font-size="11" fill="#6b7280">素材齐 + 事实齐</text>
+      <text x="518" y="131" font-size="11" fill="#6b7280">ready 通知运营</text>
+    </g>
+    <line x1="172" y1="96" x2="190" y2="96" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="328" y1="96" x2="346" y2="96" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="484" y1="96" x2="502" y2="96" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="573" y1="142" x2="573" y2="160" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="506" y="164" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="524" cy="186" r="10" fill="#2563eb"/>
+      <text x="524" y="190" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">5</text>
+      <text x="628" y="190" text-anchor="end" font-size="11" fill="#6b7280">系统</text>
+      <text x="518" y="212" font-size="12" font-weight="500" fill="#1f2937">自动文案草稿</text>
+      <text x="518" y="230" font-size="11" fill="#6b7280">一次 LLM 出全部段落</text>
+      <text x="518" y="245" font-size="11" fill="#6b7280">manual 字段受保护</text>
+    </g>
+    <g>
+      <rect x="350" y="164" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="368" cy="186" r="10" fill="#2563eb"/>
+      <text x="368" y="190" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">6</text>
+      <text x="472" y="190" text-anchor="end" font-size="11" fill="#6b7280">运营</text>
+      <text x="362" y="212" font-size="12" font-weight="500" fill="#1f2937">分镜台确认</text>
+      <text x="362" y="230" font-size="11" fill="#6b7280">绑素材 · 改提示词</text>
+      <text x="362" y="245" font-size="11" fill="#6b7280">业务员只读核对</text>
+    </g>
+    <g>
+      <rect x="194" y="164" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="212" cy="186" r="10" fill="#2563eb"/>
+      <text x="212" y="190" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">7</text>
+      <text x="316" y="190" text-anchor="end" font-size="11" fill="#6b7280">运营</text>
+      <text x="206" y="212" font-size="12" font-weight="500" fill="#1f2937">开始合成</text>
+      <text x="206" y="230" font-size="11" fill="#6b7280">就绪检查 + 成本预估</text>
+      <text x="206" y="245" font-size="11" fill="#6b7280">积分闸门通过</text>
+    </g>
+    <g>
+      <rect x="38" y="164" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="56" cy="186" r="10" fill="#2563eb"/>
+      <text x="56" y="190" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">8</text>
+      <text x="160" y="190" text-anchor="end" font-size="11" fill="#6b7280">系统</text>
+      <text x="50" y="212" font-size="12" font-weight="500" fill="#1f2937">AI 段生成</text>
+      <text x="50" y="230" font-size="11" fill="#6b7280">调 Vidu 轮询归档</text>
+      <text x="50" y="245" font-size="11" fill="#6b7280">失败自动重试 2 次</text>
+    </g>
+    <line x1="506" y1="210" x2="488" y2="210" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="350" y1="210" x2="332" y2="210" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="194" y1="210" x2="176" y2="210" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="105" y1="256" x2="105" y2="274" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="38" y="278" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="56" cy="300" r="10" fill="#2563eb"/>
+      <text x="56" y="304" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">9</text>
+      <text x="160" y="304" text-anchor="end" font-size="11" fill="#6b7280">系统</text>
+      <text x="50" y="326" font-size="12" font-weight="500" fill="#1f2937">三段式合成</text>
+      <text x="50" y="344" font-size="11" fill="#6b7280">Stage A 视频流</text>
+      <text x="50" y="359" font-size="11" fill="#6b7280">B 混音 · C 封装，逐段落盘</text>
+    </g>
+    <g>
+      <rect x="194" y="278" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="212" cy="300" r="10" fill="#2563eb"/>
+      <text x="212" y="304" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">10</text>
+      <text x="316" y="304" text-anchor="end" font-size="11" fill="#6b7280">系统</text>
+      <text x="206" y="326" font-size="12" font-weight="500" fill="#1f2937">QC → done</text>
+      <text x="206" y="344" font-size="11" fill="#6b7280">8 类断言全过</text>
+      <text x="206" y="359" font-size="11" fill="#6b7280">成片 + 报告，通知双方</text>
+    </g>
+    <g>
+      <rect x="350" y="278" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="368" cy="300" r="10" fill="#2563eb"/>
+      <text x="368" y="304" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">11</text>
+      <text x="472" y="304" text-anchor="end" font-size="11" fill="#6b7280">运营</text>
+      <text x="362" y="326" font-size="12" font-weight="500" fill="#1f2937">运营预览</text>
+      <text x="362" y="344" font-size="11" fill="#6b7280">不满意单段重生成</text>
+      <text x="362" y="359" font-size="11" fill="#6b7280">已成功段不重跑</text>
+    </g>
+    <g>
+      <rect x="506" y="278" width="134" height="92" rx="10" fill="#ffffff" stroke="#d0d5dd" stroke-width="0.5"/>
+      <circle cx="524" cy="300" r="10" fill="#0d9488"/>
+      <text x="524" y="304" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">12</text>
+      <text x="628" y="304" text-anchor="end" font-size="11" fill="#6b7280">业务员</text>
+      <text x="518" y="326" font-size="12" font-weight="500" fill="#1f2937">业务员双签</text>
+      <text x="518" y="344" font-size="11" fill="#6b7280">确认 → accepted</text>
+      <text x="518" y="359" font-size="11" fill="#6b7280">修改带备注回运营</text>
+    </g>
+    <line x1="172" y1="324" x2="190" y2="324" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="328" y1="324" x2="346" y2="324" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <line x1="484" y1="324" x2="502" y2="324" stroke="#94a3b8" stroke-width="1.5" fill="none" marker-end="url(#arrowhead)"/>
+    <path d="M573,370 L573,424 L394,424" fill="none" stroke="#94a3b8" stroke-width="1.5" marker-end="url(#arrowhead)"/>
+    <path d="M573,278 L573,262 L417,262 L417,259" fill="none" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrowhead)"/>
+    <path d="M417,278 L417,270 L105,270 L105,259" fill="none" stroke="#d97706" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#arrowhead)"/>
+    <g>
+      <rect x="250" y="396" width="140" height="56" rx="10" fill="#e8f7ee" stroke="#2e9e5b" stroke-width="0.5"/>
+      <circle cx="270" cy="424" r="10" fill="#2e9e5b"/>
+      <text x="270" y="428" text-anchor="middle" dominant-baseline="central" font-size="11" font-weight="500" fill="#ffffff">13</text>
+      <text x="286" y="416" font-size="12" font-weight="500" fill="#1f2937">accepted 归档</text>
+      <text x="286" y="436" font-size="11" fill="#6b7280">四件套归档 · 验收留痕</text>
+    </g>
+    <text x="40" y="478" font-size="11" fill="#d97706">橙色虚线回环：11→8 单段重生成（只重跑受影响段）；12→6 提出修改（带备注回运营，全轮次留痕）。</text>
+    <text x="40" y="496" font-size="11" fill="#6b7280">兜底：8 失败重试耗尽 → 该段标红通知运营，状态保持 rendering，已成功段不重跑；</text>
+    <text x="40" y="514" font-size="11" fill="#6b7280">3 删素材致不齐 → 自动从 ready 回落 collecting；单槽拒收不阻塞其他槽位。</text>
+  </g>
+</svg>
