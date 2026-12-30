@@ -74,8 +74,239 @@ fn storage_root() -> String {
         .to_string()
 }
 
+/// 广告旁白 TTS 提供商（edge = edge-tts 在线合成；vidu = Vidu 云端声音克隆，
+/// 参考①段 Vidu 原声、无需自建 GPU；voice_clone = AutoDL CosyVoice2 自建克隆，旧路径）
+fn ad_tts_provider() -> String {
+    crate::config::Config::get()
+        .app
+        .app
+        .ad_tts_provider
+        .clone()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "edge".to_string())
+}
+
+/// 声音克隆参考音频：从①口播段（visit_open）最新生成视频提取 Vidu 原声（16k 单声道 wav）。
+/// 用户偏好 Vidu 音色（2026-12-30）：②-⑤旁白克隆同款音色实现全片声音统一；
+/// 提取失败返回 None（渲染时回退 edge-tts，不阻塞出片）
+fn ensure_host_ref_audio(
+    ffmpeg_bin: &str,
+    project_id: &str,
+    audio_dir: &Path,
+) -> Option<(String, String)> {
+    let out = audio_dir.join("host_ref.wav");
+    if out.exists() {
+        // 已提取过（同批次重渲染复用）
+        let text = read_host_ref_text(project_id).unwrap_or_default();
+        return Some((out.to_string_lossy().to_string(), text));
+    }
+    let seg_dir = Path::new(&storage_root())
+        .join("adwork")
+        .join(project_id)
+        .join("segments")
+        .join("visit_open");
+    // 取最新版本 v* 目录下的 video.mp4
+    let mut best: Option<(std::time::SystemTime, std::path::PathBuf)> = None;
+    if let Ok(rd) = std::fs::read_dir(&seg_dir) {
+        for e in rd.flatten() {
+            let p = e.path().join("video.mp4");
+            if !p.exists() {
+                continue;
+            }
+            let mt = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            if best.as_ref().map(|(t, _)| mt > *t).unwrap_or(true) {
+                best = Some((mt, p));
+            }
+        }
+    }
+    let video = best?.1;
+    let video_str = video.to_string_lossy().to_string();
+    let out_str = out.to_string_lossy().to_string();
+    let mut cmd = std::process::Command::new(ffmpeg_bin);
+    cmd.args([
+        "-y",
+        "-i",
+        &video_str,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-map",
+        "a:0",
+        &out_str,
+    ]);
+    match soma_video::ffmpeg::run_with_timeout_for(&mut cmd, std::time::Duration::from_secs(60)) {
+        Ok(o) if o.status.success() && out.exists() => {
+            let text = read_host_ref_text(project_id).unwrap_or_default();
+            log::info!("声音克隆参考音频已提取：{}（来自 {}）", out_str, video_str);
+            Some((out_str, text))
+        }
+        Ok(o) => {
+            log::warn!(
+                "①口播段原声提取失败（ffmpeg 退出码 {:?}）：{}",
+                o.status.code(),
+                String::from_utf8_lossy(&o.stderr).chars().rev().take(300).collect::<String>().chars().rev().collect::<String>()
+            );
+            None
+        }
+        Err(e) => {
+            log::warn!("①口播段原声提取失败：{}", e);
+            None
+        }
+    }
+}
+
+/// 克隆参考音频对应的文本（①段台词 visit_hook，CosyVoice 携带参考文本可提升克隆相似度）
+fn read_host_ref_text(project_id: &str) -> Option<String> {
+    ad_store::with_ad_store(|s| {
+        Ok(s.get_project(project_id)
+            .ok()
+            .flatten()
+            .and_then(|p| p.copy_values.get("visit_hook").cloned()))
+    })
+    .ok()
+    .flatten()
+}
+
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+
+/// Vidu 克隆音色缓存路径：storage/adwork/vidu_voice_cache.json
+fn vidu_voice_cache_path() -> PathBuf {
+    Path::new(&storage_root())
+        .join("adwork")
+        .join("vidu_voice_cache.json")
+}
+
+/// 克隆参考音频准备：①段原声 wav（数秒）重复拼接 4 次转 64k mp3，
+/// 确保 ≥10s（audio-clone 硬性要求，实测 ①⑥ 合计 9.5s 也会被拒）。
+/// 重复拼接只影响参考时长不影响音色；①段 3~8s 时 4 次拼接为 12~32s，均在 5min 上限内。
+fn prepare_clone_ref_audio(ffmpeg_bin: &str, src_wav: &str, out_mp3: &Path) -> bool {
+    const N: usize = 4;
+    let mut cmd = std::process::Command::new(ffmpeg_bin);
+    for _ in 0..N {
+        cmd.arg("-i").arg(src_wav);
+    }
+    let mut fc = String::new();
+    for i in 0..N {
+        fc.push_str(&format!("[{i}:a]aresample=16000,aformat=channel_layouts=mono[a{i}];"));
+    }
+    let inputs: Vec<String> = (0..N).map(|i| format!("[a{i}]")).collect();
+    fc.push_str(&format!(
+        "{}concat=n={}:v=0:a=1[out]",
+        inputs.join(""),
+        N
+    ));
+    cmd.arg("-filter_complex")
+        .arg(&fc)
+        .arg("-map")
+        .arg("[out]")
+        .arg("-b:a")
+        .arg("64k")
+        .arg(out_mp3);
+    match soma_video::ffmpeg::run_with_timeout_for(&mut cmd, std::time::Duration::from_secs(60)) {
+        Ok(o) if o.status.success() && out_mp3.exists() => true,
+        Ok(o) => {
+            log::warn!(
+                "克隆参考音频拼接失败（ffmpeg 退出码 {:?}）",
+                o.status.code()
+            );
+            false
+        }
+        Err(e) => {
+            log::warn!("克隆参考音频拼接失败：{}", e);
+            false
+        }
+    }
+}
+
+/// Vidu 云端克隆音色（2026-12-30 上线，替代 AutoDL GPU 自建方案）：
+/// ①段原声准备 ≥10s → 平台上传三步流 → audio-clone；voice_id 按 7 天缓存
+/// （Vidu 复刻音色为临时音色，168h 未使用即删除），到期重克隆。
+/// 2026-12-30 用户拍板：缓存改**全局共享**（key="global"）——同品牌多项目共用
+/// 一次克隆，从「每项目 300 积分」摊薄为「每 7 天 300 积分」。
+/// 任一步失败返回 None（渲染回退 edge-tts，不阻塞出片）。
+fn ensure_vidu_voice(ffmpeg_bin: &str, project_id: &str, audio_dir: &Path) -> Option<String> {
+    const CACHE_KEY: &str = "global";
+    let conf = crate::config::Config::get();
+    let api_key = conf.app.app.vidu_video_api_key.clone().unwrap_or_default();
+    if api_key.trim().is_empty() {
+        log::warn!("vidu_video_api_key 未配置，无法走 Vidu 声音克隆");
+        return None;
+    }
+    // 1. 缓存命中（6.5 天内）直接复用——命中时不需提取参考音频，零成本
+    let cache_path = vidu_voice_cache_path();
+    let mut cache = soma_tts::vidu_tts::read_voice_cache(&cache_path);
+    if let Some(entry) = cache.get(CACHE_KEY) {
+        if soma_tts::vidu_tts::cache_entry_fresh(entry) {
+            return Some(entry.voice_id.clone());
+        }
+        log::info!("Vidu 克隆音色缓存已过期（{}），重新克隆", entry.voice_id);
+    }
+    // 2. 参考音频：当前项目①段原声提取 + 拼接至 ≥10s
+    let (ref_wav, _ref_text) =
+        ensure_host_ref_audio(ffmpeg_bin, project_id, audio_dir)?;
+    let ref_mp3 = audio_dir.join("host_ref_long.mp3");
+    if !prepare_clone_ref_audio(ffmpeg_bin, &ref_wav, &ref_mp3) {
+        return None;
+    }
+    let bytes = match std::fs::read(&ref_mp3) {
+        Ok(b) => b,
+        Err(e) => {
+            log::warn!("克隆参考音频读取失败：{}", e);
+            return None;
+        }
+    };
+    // 3. 上传三步流 → 内部 URI
+    let vv = soma_tts::vidu_tts::ViduVoice::new(&api_key);
+    let uri = match bridge(vv.upload_file(bytes, "host_ref.mp3", "audio/mpeg")) {
+        Ok(Ok(u)) => u,
+        Ok(Err(e)) => {
+            log::warn!("Vidu 参考音频上传失败：{}", e);
+            return None;
+        }
+        Err(e) => {
+            log::warn!("Vidu 参考音频上传运行时错误：{}", e);
+            return None;
+        }
+    };
+    // 4. 克隆（voice_id 带分钟级时间戳保证唯一，避免与已有 id 冲突）
+    let stamp = chrono::Utc::now().format("%Y%m%d_%H%M");
+    let voice_id = format!("soma_host_{}", stamp);
+    let trial_text = "这家店的手法真的太舒服了，姐妹们一定要来试试。";
+    let cloned = match bridge(vv.clone_voice(&uri, &voice_id, trial_text)) {
+        Ok(Ok(r)) => r,
+        Ok(Err(e)) => {
+            log::warn!("Vidu 声音克隆失败：{}", e);
+            return None;
+        }
+        Err(e) => {
+            log::warn!("Vidu 声音克隆运行时错误：{}", e);
+            return None;
+        }
+    };
+    log::info!(
+        "Vidu 声音克隆完成：{}（消耗 {} 积分）",
+        cloned.voice_id,
+        cloned.credits
+    );
+    // 5. 写缓存
+    cache.insert(
+        CACHE_KEY.to_string(),
+        soma_tts::vidu_tts::ViduVoiceCacheEntry {
+            voice_id: cloned.voice_id.clone(),
+            cloned_at: now(),
+        },
+    );
+    if let Err(e) = soma_tts::vidu_tts::write_voice_cache(&cache_path, &cache) {
+        log::warn!("Vidu 克隆音色缓存写回失败：{}", e);
+    }
+    Some(cloned.voice_id)
 }
 
 fn bridge<F: Future>(fut: F) -> Result<F::Output, SomaError> {
@@ -598,6 +829,45 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
 
     // TTS 旁白（源=tts 的段）：对话段逐句按音色合成后拼接，独白段单句合成
     let mut plan = plan;
+    // 旁白路由（2026-12-30）：ad_tts_provider=vidu 走 Vidu 云端克隆（参考①口播段
+    // Vidu 原声，全片音色统一，无需自建 GPU）；voice_clone 走 AutoDL CosyVoice2
+    // （旧路径）；缺省 edge。克隆不可用时自动回退 edge-tts。
+    let (vidu_voice_id, clone_ctx) = match ad_tts_provider().as_str() {
+        "vidu" => {
+            let v = ensure_vidu_voice(&conf.app.get_ffmpeg_binary(), &plan.project_id, &audio_dir);
+            if v.is_some() {
+                log::info!("旁白走 Vidu 云端声音克隆（参考①口播段 Vidu 原声）");
+            } else {
+                log::warn!("Vidu 声音克隆不可用，旁白回退 edge-tts（音色 {}）", tts_voice());
+            }
+            (v, None)
+        }
+        "voice_clone" => {
+            let ctx = match ensure_host_ref_audio(
+                &conf.app.get_ffmpeg_binary(),
+                &plan.project_id,
+                &audio_dir,
+            ) {
+                Some(pair) => {
+                    log::info!("旁白走声音克隆（参考①口播段 Vidu 原声）");
+                    Some(pair)
+                }
+                None => {
+                    log::warn!("①口播段原声提取失败，旁白回退 edge-tts（音色 {}）", tts_voice());
+                    None
+                }
+            };
+            (None, ctx)
+        }
+        _ => (None, None),
+    };
+    let tts_route = if let Some(v) = vidu_voice_id.as_deref() {
+        TtsRoute::Vidu(v)
+    } else if let Some(ctx) = clone_ctx.as_ref() {
+        TtsRoute::AutoDl(ctx)
+    } else {
+        TtsRoute::Edge
+    };
     for idx in 0..plan.segments.len() {
         if plan.segments[idx].audio.source != AUDIO_SOURCE_TTS {
             continue;
@@ -621,7 +891,9 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
                     .clone()
                     .filter(|v| !v.trim().is_empty())
                     .unwrap_or_else(tts_voice);
-                match synthesize_tts(&line.text, &voice, &out) {
+                // 台词字段显式指定音色（对话段换角色音色）时不用克隆，走 edge-tts
+                let route = if line.voice.is_some() { TtsRoute::Edge } else { tts_route };
+                match synthesize_tts(&line.text, &voice, &out, &route) {
                     Ok(_) => line_paths.push(out),
                     Err(e) => {
                         fail_render(
@@ -665,7 +937,7 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
             .join(format!("{}.tts.mp3", plan.segments[idx].segment_key))
             .to_string_lossy()
             .to_string();
-        match synthesize_tts(&text, &tts_voice(), &out) {
+        match synthesize_tts(&text, &tts_voice(), &out, &tts_route) {
             Ok(_) => plan.segments[idx].audio.tts_path = Some(out),
             Err(e) => {
                 fail_render(
@@ -860,12 +1132,137 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
     Ok(())
 }
 
-/// 旁白 TTS：edge-tts 为主，音色可按台词覆盖（对话段逐句换音色）
-///
-/// edge-tts 走微软在线 WebSocket，偶发瞬态故障（NoAudioReceived/连接重置）会
-/// 直接失败且整单报废——带重试自愈（2026-12-29 实测：同参数手动连跑 4 次全成功，
-/// 服务内偶发一次失败即渲染失败）。
-fn synthesize_tts(text: &str, voice: &str, output: &str) -> Result<(), SomaError> {
+/// 旁白 TTS 路由（2026-12-30 vidu 云端克隆上线）：
+/// - Edge：edge-tts 直接合成
+/// - AutoDl：AutoDL CosyVoice2 自建克隆（GPU 实例在线时可用，旧路径保留）
+/// - Vidu：Vidu 开放平台云端克隆音色（audio-clone / audio-tts，无需自建 GPU）
+#[derive(Clone, Copy)]
+enum TtsRoute<'a> {
+    Edge,
+    AutoDl(&'a (String, String)),
+    Vidu(&'a str),
+}
+
+/// 旁白 TTS：按路由合成；克隆路径失败自动回退 edge-tts，保证渲染不因单一
+/// 音源故障整单报废
+fn synthesize_tts(
+    text: &str,
+    voice: &str,
+    output: &str,
+    route: &TtsRoute,
+) -> Result<(), SomaError> {
+    match route {
+        TtsRoute::AutoDl(clone_ref) => {
+            if let Err(e) = synthesize_tts_clone(text, &clone_ref.0, &clone_ref.1, output) {
+                log::warn!("声音克隆合成失败，回退 edge-tts：{}", e);
+            } else {
+                return Ok(());
+            }
+            synthesize_tts_edge(text, voice, output)
+        }
+        TtsRoute::Vidu(voice_id) => {
+            if let Err(e) = synthesize_tts_vidu(text, voice_id, output) {
+                log::warn!("Vidu 克隆音色合成失败，回退 edge-tts：{}", e);
+            } else {
+                return Ok(());
+            }
+            synthesize_tts_edge(text, voice, output)
+        }
+        TtsRoute::Edge => synthesize_tts_edge(text, voice, output),
+    }
+}
+
+/// 声音克隆合成（CosyVoice2 @ AutoDL GPU，参考音频取①口播段 Vidu 原声）
+fn synthesize_tts_clone(
+    text: &str,
+    ref_audio: &str,
+    ref_text: &str,
+    output: &str,
+) -> Result<(), SomaError> {
+    let conf = crate::config::Config::get();
+    let vc_conf = &conf.app.digital_human.voice_clone;
+    if vc_conf.get_ssh_host().is_empty() {
+        return Err(SomaError::Config(
+            "声音克隆未配置 [app.voice_clone] 段".into(),
+        ));
+    }
+    let tts = soma_tts::voice_clone_tts::VoiceCloneTts::new(
+        vc_conf.clone(),
+        ref_audio,
+        ref_text,
+        vc_conf.get_default_clone_model(),
+    );
+    let path = std::path::Path::new(output);
+    const MAX_ATTEMPTS: usize = 2;
+    let mut last_err: Option<SomaError> = None;
+    for attempt in 0..MAX_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            log::warn!("声音克隆合成第 {} 次重试", attempt);
+        }
+        let inner =
+            match bridge(soma_tts::provider::SomaTtsProvider::synthesize(&tts, text, "", 1.0, path))
+            {
+                Ok(inner) => inner,
+                Err(e) => {
+                    last_err = Some(e);
+                    continue;
+                }
+            };
+        match inner {
+            Ok(result) => {
+                // 部分引擎返回临时文件路径，统一搬到目标路径
+                if result.audio_file != output && Path::new(&result.audio_file).exists() {
+                    std::fs::rename(&result.audio_file, output).map_err(SomaError::Io)?;
+                }
+                if Path::new(output).exists() {
+                    return Ok(());
+                }
+                last_err = Some(SomaError::Tts("声音克隆未产出音频文件".into()));
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| SomaError::Tts("声音克隆合成失败".into())))
+}
+
+/// Vidu 云端克隆音色合成（api.vidu.cn/ent/v2/audio-tts，voice_id 为克隆音色）
+fn synthesize_tts_vidu(text: &str, voice_id: &str, output: &str) -> Result<(), SomaError> {
+    const MAX_ATTEMPTS: usize = 2;
+    let conf = crate::config::Config::get();
+    let api_key = conf
+        .app
+        .app
+        .vidu_video_api_key
+        .clone()
+        .unwrap_or_default();
+    if api_key.trim().is_empty() {
+        return Err(SomaError::Config("vidu_video_api_key 未配置".into()));
+    }
+    let vv = soma_tts::vidu_tts::ViduVoice::new(&api_key);
+    let mut last_err: Option<SomaError> = None;
+    for attempt in 0..MAX_ATTEMPTS {
+        if attempt > 0 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            log::warn!("Vidu 语音合成第 {} 次重试（音色 {}）", attempt, voice_id);
+        }
+        match bridge(vv.synthesize_to_file(voice_id, text, output)) {
+            Ok(Ok(credits)) => {
+                log::info!("Vidu 语音合成完成（{} 积分）：{}", credits, output);
+                if Path::new(output).exists() {
+                    return Ok(());
+                }
+                last_err = Some(SomaError::Tts("Vidu 语音合成未产出音频文件".into()));
+            }
+            Ok(Err(e)) => last_err = Some(SomaError::Tts(e)),
+            Err(e) => last_err = Some(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| SomaError::Tts("Vidu 语音合成失败".into())))
+}
+
+/// edge-tts 旁白合成（原 synthesize_tts 主体）
+fn synthesize_tts_edge(text: &str, voice: &str, output: &str) -> Result<(), SomaError> {
     const TTS_MAX_ATTEMPTS: usize = 3;
     let conf = crate::config::Config::get();
     let tts = soma_tts::edge_tts::EdgeTts::new(conf.app.get_edge_tts_timeout());

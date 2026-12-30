@@ -392,6 +392,8 @@ pub struct AppSection {
     pub ad_subtitle_font: Option<String>,
     /// 广告旁白 TTS 音色（缺省 zh-CN-XiaoxiaoNeural）
     pub ad_tts_voice: Option<String>,
+    /// 广告旁白 TTS 提供商（edge = edge-tts 在线合成；vidu = Vidu 云端声音克隆，复用 vidu_video_api_key，参考①口播段 Vidu 原声，全片音色统一，无需自建 GPU；voice_clone = AutoDL CosyVoice2 自建克隆（旧路径）；缺省 edge）
+    pub ad_tts_provider: Option<String>,
 }
 
 /// Whisper 语音识别模型配置

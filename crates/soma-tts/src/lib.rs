@@ -14,6 +14,7 @@ pub mod mimo_tts;
 pub mod provider;
 pub mod siliconflow_tts;
 pub mod subtitle;
+pub mod vidu_tts;
 pub mod voice_clone;
 pub mod voice_clone_tts;
 pub mod voices;

@@ -322,3 +322,13 @@ segment_max_duration = 5.0
 segment_max_chars = 25
 # 分段失败重试次数
 segment_retry_count = 3
+
+# ── 广告工厂（adwork）专属 ──
+# 旁白 TTS 提供商：edge = edge-tts 在线合成（缺省）；vidu = Vidu 云端声音克隆（推荐）；
+# voice_clone = AutoDL CosyVoice2 自建克隆（旧路径，需 GPU 实例在线）
+# vidu 模式：复用 vidu_video_api_key，参考音频自动取①口播段（ai_host）的 Vidu 原声，
+# ②起旁白克隆同款音色，全片声音统一，无需自建 GPU；
+# 克隆 300 积分/次，音色**全局共享**缓存 7 天（所有项目复用同一次克隆，
+# Vidu 复刻音色 168h 未使用即删除，到期自动重克隆），
+# TTS 按字符计费；克隆/合成失败自动回退 edge-tts，不阻塞出片
+# ad_tts_provider = "vidu"
