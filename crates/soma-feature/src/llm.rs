@@ -335,8 +335,9 @@ pub async fn generate_ad_copies_with_context(
     context_note: &str,
     conf: &AppConfig,
 ) -> Result<String, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let sys_msg = format!(
         "你是短视频广告口播文案撰稿人。根据给定的事实字段，为每个分段撰写一句口播文案。\n\n\

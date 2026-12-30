@@ -12,11 +12,8 @@
     "imageStory": "图片故事",
     "groupCreate": "创作",
     "groupManage": "管理",
-<<<<<<< HEAD
-    "videoMix": "视频混剪"
-=======
+    "videoMix": "视频混剪",
     "adWork": "广告工厂"
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   },
   "script": {
     "title": "文案设置",
@@ -746,10 +743,9 @@
     "title": "环境检测：{names} 未就绪，核心功能可能无法运行",
     "goto": "前往系统设置"
   },
-<<<<<<< HEAD
   "videoMix": {
     "subtitle": "批量视频混剪成片，AI 逐片段配旁白"
-=======
+  },
   "adWork": {
     "subtitle": "按剧本结构采集素材，自动合成产品广告",
     "collectSubtitle": "按分镜槽位上传照片/视频，填写事实信息",
@@ -904,6 +900,5 @@
       "qc": "QC 验收",
       "done": "完成"
     }
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   }
 }

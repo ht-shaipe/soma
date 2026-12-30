@@ -12,11 +12,8 @@
     "imageStory": "Image Story",
     "groupCreate": "Create",
     "groupManage": "Manage",
-<<<<<<< HEAD
-    "videoMix": "Video Mix"
-=======
+    "videoMix": "Video Mix",
     "adWork": "Ad Factory"
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   },
   "script": {
     "title": "Script Settings",
@@ -746,10 +743,9 @@
     "title": "Environment check: {names} not ready — core features may fail",
     "goto": "Open Settings"
   },
-<<<<<<< HEAD
   "videoMix": {
     "subtitle": "Batch video mashup with per-clip AI narration"
-=======
+  },
   "adWork": {
     "subtitle": "Collect assets by script structure, auto-compose product ads",
     "collectSubtitle": "Upload photos/videos by slot and fill in facts",
@@ -904,6 +900,5 @@
       "qc": "QC",
       "done": "Done"
     }
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   }
 }

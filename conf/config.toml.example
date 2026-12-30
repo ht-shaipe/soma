@@ -55,7 +55,6 @@ vidu_video_api_key = ""
 vidu_video_model = "viduq3-turbo"
 video_gen_timeout = 300
 
-<<<<<<< HEAD
 [models.text]
 # 文本类模型：意图/脚本/旁白/解说文章/分段/字幕翻译
 # provider 留空 = 使用 [app].llm_provider；api_key/model 留空 = 使用该 provider 的既有配置
@@ -76,19 +75,6 @@ model = ""
 provider = ""
 voice = ""
 rate = 0.0
-=======
-# ── 广告成片渲染（M3） ──
-# AI 段单段预估消耗（Vidu 积分，用成本提示；0 = 未知，仅提示段数）
-ad_ai_credit_per_segment = 0
-# 成片背景音乐（缺省无配乐）
-ad_bgm_path = ""
-# 配乐音量（0~1）
-ad_bgm_volume = 0.3
-# 字幕字体（缺省自动探测系统字体：PingFang/Songti/Noto CJK）
-ad_subtitle_font = ""
-# 旁白 TTS 音色
-ad_tts_voice = "zh-CN-XiaoxiaoNeural"
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
 
 [whisper]
 model_size = "base"
@@ -293,7 +279,6 @@ render_threads = 1
 # 是否执行环境预检
 preflight_check = true
 
-<<<<<<< HEAD
 # 声音克隆配置（SSH 远程 GPU 推理 GPT-SoVITS / CosyVoice / Fish-Speech）
 # 使用方式：前端「声音克隆」面板上传参考音频训练，生成任务时选择克隆音色
 [digital_human.voice_clone]
@@ -337,18 +322,3 @@ segment_max_duration = 5.0
 segment_max_chars = 25
 # 分段失败重试次数
 segment_retry_count = 3
-=======
-# 广告生产（adwork）事件通知渠道（v3 §1.7）：素材齐备/槽位求助/事实异议等迁移点推送
-# 渠道类型：bark / dingtalk / telegram；留空数组则只记日志不发送
-[notify]
-# 示例（取消注释并填入自己的地址）：
-# [[notify.adwork_channels]]
-# channel = "bark"
-# webhook = "https://api.day.app/你的key"
-# secret = ""
-#
-# [[notify.adwork_channels]]
-# channel = "dingtalk"
-# webhook = "https://oapi.dingtalk.com/robot/send?access_token=xxx"
-# secret = ""  # 加签 secret，未开启加签则留空
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20

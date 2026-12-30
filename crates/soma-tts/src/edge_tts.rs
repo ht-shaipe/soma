@@ -123,7 +123,6 @@ impl SomaTtsProvider for EdgeTts {
 
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
-<<<<<<< HEAD
             // NoAudioReceived：纯英文等音色读不了不匹配语言的文本（如中文文本配 en-US 音色），
             // 映射为可读的提示而非整段 Python traceback
             if stderr.contains("NoAudioReceived") {
@@ -133,18 +132,6 @@ impl SomaTtsProvider for EdgeTts {
                 )));
             }
             return Err(SomaError::Tts(format!("edge-tts failed: {}", stderr)));
-=======
-            // Python traceback 的关键信息（异常类型+消息）在末尾，头部是调用栈噪音；
-            // 整段塞进渲染错误会被 one_line 的 600 字符截断把根因切掉（2026-12-29 排障）
-            let tail: Vec<&str> = stderr
-                .lines()
-                .filter(|l| !l.trim().is_empty())
-                .rev()
-                .take(3)
-                .collect();
-            let summary = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
-            return Err(SomaError::Tts(format!("edge-tts failed: {}", summary)));
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
         }
 
         // 获取音频时长并生成字幕时间轴

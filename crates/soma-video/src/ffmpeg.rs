@@ -35,7 +35,6 @@ fn run_cmd(
         .spawn()
         .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg spawn failed: {}", e)))?;
 
-<<<<<<< HEAD
     // spawn 后先接管 stdout/stderr 管道并后台排空：管道写满时子进程会阻塞在
     // write，wait_timeout 永远等不到退出；提前排空 + 超时路径 join 排空线程
     // （读至 EOF），保证子进程退出路径不被管道残留阻塞。
@@ -54,41 +53,6 @@ fn run_cmd(
                 status,
                 stdout: out_buf.lock().unwrap().clone(),
                 stderr: err_buf.lock().unwrap().clone(),
-=======
-    // 设计决策（为什么）：等待期间必须持续排空管道。若等子进程退出后再
-    // wait_with_output，长编码的日志会写满 64KB 管道缓冲，ffmpeg 阻塞在
-    // 写 stderr 上永不退出，只能等超时（adrender::run 曾因此死锁 15 分钟）。
-    let stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stdout pipe unavailable".to_string()))?;
-    let stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| SomaError::Ffmpeg("ffmpeg stderr pipe unavailable".to_string()))?;
-    let stdout_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut { stdout_pipe }, &mut buf);
-        buf
-    });
-    let stderr_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = std::io::Read::read_to_end(&mut { stderr_pipe }, &mut buf);
-        buf
-    });
-
-    let timeout = Duration::from_secs(FFMPEG_TIMEOUT_SECS);
-    match child.wait_timeout(timeout) {
-        Ok(Some(status)) => {
-            // reader 线程在子进程退出读到 EOF 后即结束
-            let stdout = stdout_reader.join().unwrap_or_default();
-            let stderr = stderr_reader.join().unwrap_or_default();
-            let _ = child.wait();
-            Ok(std::process::Output {
-                status,
-                stdout,
-                stderr,
->>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
             })
         }
         Ok(None) => {
