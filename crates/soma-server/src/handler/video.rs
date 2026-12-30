@@ -108,12 +108,12 @@ async fn list(param: &RequestParameter) -> Result<Value> {
             "params": params_json,
             "storyboard": storyboard_json,
             "narration": t.narration.as_deref().unwrap_or(""),
-            "audioFile": t.audio_file.as_deref().unwrap_or(""),
+            "audioFile": soma_core::utils::to_storage_relative(t.audio_file.as_deref().unwrap_or("")),
             "audioDuration": t.audio_duration.unwrap_or(0.0),
-            "subtitlePath": t.subtitle_path.as_deref().unwrap_or(""),
-            "materials": t.materials.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
-            "videos": t.videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
-            "combinedVideos": t.combined_videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
+            "subtitlePath": soma_core::utils::to_storage_relative(t.subtitle_path.as_deref().unwrap_or("")),
+            "materials": t.materials.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
+            "videos": t.videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
+            "combinedVideos": t.combined_videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
             "aiVideoLogs": ai_video_logs_to_value(&t.ai_video_logs),
             "errorMessage": t.error_message.as_deref().unwrap_or(""),
             "createdAt": t.created_at.to_rfc3339(),
@@ -154,12 +154,12 @@ async fn get(param: &RequestParameter) -> Result<Value> {
         "params": params_json,
         "storyboard": storyboard_json,
         "narration": task.narration.as_deref().unwrap_or(""),
-        "audioFile": task.audio_file.as_deref().unwrap_or(""),
+        "audioFile": soma_core::utils::to_storage_relative(task.audio_file.as_deref().unwrap_or("")),
         "audioDuration": task.audio_duration.unwrap_or(0.0),
-        "subtitlePath": task.subtitle_path.as_deref().unwrap_or(""),
-        "materials": task.materials.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
-        "videos": task.videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
-        "combinedVideos": task.combined_videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(s.clone())).collect::<Vec<Value>>(),
+        "subtitlePath": soma_core::utils::to_storage_relative(task.subtitle_path.as_deref().unwrap_or("")),
+        "materials": task.materials.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
+        "videos": task.videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
+        "combinedVideos": task.combined_videos.as_deref().unwrap_or(&[]).iter().map(|s| value!(soma_core::utils::to_storage_relative(s))).collect::<Vec<Value>>(),
         "aiVideoLogs": ai_video_logs_to_value(&task.ai_video_logs),
         "errorMessage": task.error_message.as_deref().unwrap_or(""),
         "createdAt": task.created_at.to_rfc3339(),
@@ -423,7 +423,8 @@ async fn generate_narration(param: &RequestParameter) -> Result<Value> {
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let conf = crate::Config::get();
-            let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
+            // 空提示：走 [models.text] 角色配置解析（与全局旁白生成一致）
+            let provider = "";
             let style = params.intent_style.as_deref().unwrap_or("");
             let mood = params.intent_mood.as_deref().unwrap_or("");
             let language = params.video_language.as_deref().unwrap_or("");
@@ -495,7 +496,7 @@ async fn generate_audio(param: &RequestParameter) -> Result<Value> {
     if task.audio_file.is_some() && !task.audio_file.as_deref().unwrap_or("").is_empty() {
         return Ok(value!({
             "taskId": task_id,
-            "audioFile": task.audio_file.as_deref().unwrap_or(""),
+            "audioFile": soma_core::utils::to_storage_relative(task.audio_file.as_deref().unwrap_or("")),
             "audioDuration": task.audio_duration.unwrap_or(0.0),
         }));
     }
@@ -571,7 +572,7 @@ async fn generate_audio(param: &RequestParameter) -> Result<Value> {
 
     Ok(value!({
         "taskId": task_id,
-        "audioFile": audio_file,
+        "audioFile": soma_core::utils::to_storage_relative(&audio_file),
         "audioDuration": audio_duration,
     }))
 }

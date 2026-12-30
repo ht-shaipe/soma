@@ -175,6 +175,18 @@ fn greet(name: &str) -> String {
     format!("你好，{name}！Soma 桌面版已就绪（Tauri v2）。")
 }
 
+/// 桌面端存储根目录
+///
+/// 桌面模式不启动 HTTP 服务，后端返回的 `storage/...` 路径无法像浏览器那样
+/// 拼成 `/storage/...` 由静态服务解析；前端据此把路径归一到绝对文件路径，
+/// 再经 asset 协议（tauri.conf.json `assetProtocol`，scope 为 `$APPDATA/**`）播放音视频。
+#[tauri::command]
+fn storage_root() -> String {
+    soma_core::utils::storage_dir("", false)
+        .to_string_lossy()
+        .to_string()
+}
+
 /// 桌面端文件上传命令
 ///
 /// 前端把 FormData 中的文件转为 base64 后 invoke 本命令，
@@ -273,6 +285,7 @@ async fn dispatch(module: &str, param: &RequestParameter) -> tube::Result<tube::
         "features" => soma_server::handler::features::distribute(param).await,
         "system" => soma_server::handler::system::distribute(param).await,
         "image_story" => soma_server::handler::image_story::distribute(param).await,
+        "video_mix" => soma_server::handler::video_mix::distribute(param).await,
         "download" => soma_server::handler::download::distribute(param).await,
         "notify" => soma_server::handler::notify::distribute(param).await,
         "subtitle" => soma_server::handler::subtitle::distribute(param).await,
@@ -299,7 +312,12 @@ fn main() {
             init_backend_system(&config_dir, &data_dir);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![greet, api, upload_file])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            api,
+            upload_file,
+            storage_root
+        ])
         .run(tauri::generate_context!())
         .expect("Soma 桌面应用启动失败");
 }
@@ -391,6 +409,7 @@ mod tests {
 
         for module in [
             "image_story",
+            "video_mix",
             "download",
             "notify",
             "subtitle",

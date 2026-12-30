@@ -9,18 +9,27 @@ llm_provider = "deepseek"
 openai_api_key = ""
 openai_base_url = "https://api.openai.com/v1"
 openai_model_name = "gpt-4o-mini"
+# 视觉理解模型（视频混剪的关键帧内容审查使用；需网关/供应商支持图像输入，如 glm-4v-flash / gpt-4o）
+# 注意：仅当视觉端点最终 provider 为 openai 时作为模型名回退（含走 openai_base_url 网关的场景）；
+#       文本主力为 deepseek 等其他 provider 时，请在 [models.vision] 配置独立视觉端点
+openai_vision_model_name = "glm-4v-flash"
 deepseek_api_key = ""
 deepseek_base_url = "https://api.deepseek.com/v1"
-deepseek_model_name = "deepseek-v4-pro"
+deepseek_model_name = "deepseek-chat"
 gemini_api_key = ""
 mimo_api_key = ""
 subtitle_provider = "edge-tts"
-# 是否在旁白文案中注入 Fish-Speech 风格情感标签（[whisper] [excited] 等）
+# 是否在旁白文案中注入 Fish-Speech 风格的情感标签（[whisper] [excited] 等）
 # 开启后 LLM 生成旁白时插入标签；fishspeech 引擎渲染标签，其他引擎自动剥离
 narration_emotion_tags = false
 imagemagick_path = ""
 ffmpeg_path = "ffmpeg"
 video_codec = "libx264"
+# 终合成编码质量 CRF（libx264/libx265 软编生效；越小质量越高、体积越大，10~34，默认 20）
+# 中间产物（截取/转场/拼接）固定用 CRF 16 快档近无损编码，仅终合成一代按此参数输出
+video_crf = 20
+# 终合成编码 preset（ultrafast~placebo；越慢同 CRF 体积越小，默认 medium）
+video_preset = "medium"
 endpoint = ""
 material_directory = ""
 enable_redis = false
@@ -33,7 +42,6 @@ name = "Soma"
 host = "0.0.0.0"
 port = 8090
 storage_path = "./storage"
-concurrent_tasks = 4
 zhipu_video_api_key = ""
 zhipu_video_model = "cogvideox-flash"
 kling_access_key = ""
@@ -47,6 +55,28 @@ vidu_video_api_key = ""
 vidu_video_model = "viduq3-turbo"
 video_gen_timeout = 300
 
+<<<<<<< HEAD
+[models.text]
+# 文本类模型：意图/脚本/旁白/解说文章/分段/字幕翻译
+# provider 留空 = 使用 [app].llm_provider；api_key/model 留空 = 使用该 provider 的既有配置
+provider = ""
+api_key = ""
+base_url = ""
+model = ""
+
+[models.vision]
+# 视觉类模型：混剪关键帧内容审查（需支持图像输入；provider 留空 = 继承文本模型）
+provider = ""
+api_key = ""
+base_url = ""
+model = ""
+
+[models.tts]
+# TTS 配音全局默认（任务内选择的音色优先；引擎密钥仍在 [azure]/[siliconflow] 等各段）
+provider = ""
+voice = ""
+rate = 0.0
+=======
 # ── 广告成片渲染（M3） ──
 # AI 段单段预估消耗（Vidu 积分，用成本提示；0 = 未知，仅提示段数）
 ad_ai_credit_per_segment = 0
@@ -58,6 +88,7 @@ ad_bgm_volume = 0.3
 ad_subtitle_font = ""
 # 旁白 TTS 音色
 ad_tts_voice = "zh-CN-XiaoxiaoNeural"
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
 
 [whisper]
 model_size = "base"
@@ -100,6 +131,21 @@ normalize = true
 # 请求超时（秒）
 timeout = 120
 
+# 火山引擎（字节豆包）TTS 配置（语音名前缀 volcengine: 路由）
+# 申请地址：https://console.volcengine.com/speech
+[volcengine]
+app_id = ""
+access_token = ""
+# 集群名称，默认 "volcano_tts"
+cluster = "volcano_tts"
+
+# 科大讯飞 TTS 配置（语音名前缀 xfyun: 路由）
+# 申请地址：https://www.xfyun.cn
+[xfyun]
+app_id = ""
+api_key = ""
+api_secret = ""
+
 [ui]
 hide_log = false
 subtitle_position = "bottom"
@@ -113,7 +159,7 @@ upload_post_auto_upload = false
 # 数字人口播视频生成配置
 # 输入：一张人像照片 + 一段文案 → 输出：口播视频（人物开口说话，口型与配音同步）
 [digital_human]
-# 数字人服务提供者（"heygen" 云端 API / "sadtalker" 本地推理 / "echomimic_v3" 本地 GPU / "heygem" HTTP API）
+# 数字人服务提供者（"heygen" 云端 API / "sadtalker" 本地推理 / "echomimic_v3" 本地 GPU / "heygem" Docker 三容器 / "live2d" 纯 CPU 卡通，零 GPU 成本）
 provider = "heygen"
 # HeyGen API 密钥（https://app.heygen.com/ 获取）
 api_key = ""
@@ -247,6 +293,51 @@ render_threads = 1
 # 是否执行环境预检
 preflight_check = true
 
+<<<<<<< HEAD
+# 声音克隆配置（SSH 远程 GPU 推理 GPT-SoVITS / CosyVoice / Fish-Speech）
+# 使用方式：前端「声音克隆」面板上传参考音频训练，生成任务时选择克隆音色
+[digital_human.voice_clone]
+# GPU 服务器 SSH 地址（必填）
+ssh_host = ""
+# SSH 端口
+ssh_port = 22
+# SSH 用户名
+ssh_user = "root"
+# SSH 私钥本地路径（必填）
+ssh_key_path = ""
+# GPU 服务器上运行环境根目录（必填）
+remote_env_path = ""
+# 远程 Python 解释器路径
+remote_python_path = "python3"
+# 远程推理封装脚本路径（默认 "{remote_env_path}/voice_clone_runner.py"）
+remote_script_path = ""
+# 远程模型权重目录（必填）
+remote_model_path = ""
+# 推理设备（强制 GPU）
+device = "cuda"
+# 默认克隆模型（"gpt_sovits" / "cosyvoice" / "fish_speech"）
+default_clone_model = "gpt_sovits"
+# GPU 显存上限（GB）
+gpu_memory_limit = 24
+# 单次合成超时（秒）
+timeout = 300
+# 最大并发数（默认 1 串行）
+max_concurrent = 1
+# 最大重试次数
+max_retries = 3
+# 合成前执行环境预检
+preflight_check = true
+
+# 长文案分段生成策略（EchoMimicV3 / HeyGem / Live2D 的分段流程）
+# 切句按 segment_max_chars；单段渲染上限为硬编码 150 帧 / 6 秒，TTS 后超时音频自动二次切分
+[digital_human.segment]
+# 单段最大时长（秒，预留字段，当前流程未使用，以 150 帧/6 秒渲染上限为准）
+segment_max_duration = 5.0
+# 单段最大字符数
+segment_max_chars = 25
+# 分段失败重试次数
+segment_retry_count = 3
+=======
 # 广告生产（adwork）事件通知渠道（v3 §1.7）：素材齐备/槽位求助/事实异议等迁移点推送
 # 渠道类型：bark / dingtalk / telegram；留空数组则只记日志不发送
 [notify]
@@ -260,3 +351,4 @@ preflight_check = true
 # channel = "dingtalk"
 # webhook = "https://oapi.dingtalk.com/robot/send?access_token=xxx"
 # secret = ""  # 加签 secret，未开启加签则留空
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20

@@ -45,6 +45,7 @@ pub mod upload;
 ///
 /// 视频任务处理器 - 任务创建、列表、查询、删除
 pub mod video;
+pub mod video_mix;
 /// 语音处理器 - TTS 语音列表
 pub mod voice;
 /// 视频去水印处理器 - 静态水印检测与去除

@@ -23,7 +23,7 @@ AI 驱动的短视频自动生成工具 —— 输入主题，自动完成脚本
 
 工具箱页统一承载「精选工具 + 功能点」，统一搜索、即开即用：
 
-- **功能点**：流水线各步骤全部拆分为可单独调用的功能点（24 个内置：LLM 六件套、TTS 合成、字幕生成、素材搜索/下载、AI 视频生成、视频 7 项原子能力、音频合并、数字人等），按分类分组展示，JSON Schema 驱动动态表单，产物按 `storage/features/{feature_id}/{run_id}/` 归档，历史可回查
+- **功能点**：流水线各步骤全部拆分为可单独调用的功能点（25 个内置：LLM 七件套（含混剪旁白）、TTS 合成、字幕生成、素材搜索/下载、AI 视频生成、视频 7 项原子能力、音频合并、数字人等），按分类分组展示，JSON Schema 驱动动态表单，产物按 `storage/features/{feature_id}/{run_id}/` 归档，历史可回查
 - **精选工具**：独立小工具集合，每个工具即开即用：
   - **视频下载**：基于 yt-dlp，支持 YouTube / B站 / 抖音 / TikTok 等 1000+ 站点，可仅提取音频
   - **字幕处理**：SRT/VTT 格式转换、多文件合并、LLM 翻译与校正
@@ -33,6 +33,15 @@ AI 驱动的短视频自动生成工具 —— 输入主题，自动完成脚本
   - **视频去水印**：多帧梯度分析自动检测静态水印（即梦等 AI 生成视频适用），蒙版预览确认后 FFmpeg removelogo 一键去除
   - **抖音直连**：a_bogus/msToken 签名直连抖音 Web API，查询视频详情与用户作品列表（需浏览器 Cookie）
 - **图片故事**：多张图片 + 文字描述 → 图片故事视频
+
+### 视频混剪（0.1.2 新增）
+
+批量传入源视频，均匀采样抽取片段串成一条成片，AI 为每个片段生成口语化旁白介绍（LLM 不可用时自动降级为模板文案），带字幕与可选 BGM：
+
+- **片段计划**：每视频可抽取 1~5 段、单段 3~10 秒，等分取中点避开片头片尾，总片段数上限 30
+- **旁白**：`llm.mix_narration` 功能点按主题 + 源视频名 + 用户简介逐片段生成；失败自动降级，中断可断点续跑
+- **产物**：`storage/tasks/{task_id}/final.mp4`，`clipPlan` 回写任务数据可在任务详情查看逐片段计划
+- **素材理解依赖**（可选，缺失时自动降级）：原声转写需本机安装 whisper（`pip install openai-whisper`）；关键帧画面审查需视觉模型（`[models.vision]` 独立配置或回退 `[app]` 全局设置，网关侧需支持图像输入）；文本/视觉/TTS 可按用途分别指定（`[models.*]`）
 
 ### 数字人口播
 
@@ -57,7 +66,7 @@ AI 驱动的短视频自动生成工具 —— 输入主题，自动完成脚本
 | 后端 | Rust + Actix-Web 4（服务器模式） |
 | 桌面应用 | Tauri v2（内嵌 web/dist，invoke 分发与 HTTP 同构信封，0.1.2 新增） |
 | 前端 | Vue 3 + TypeScript + Vite + Element Plus + Pinia + Vue I18n（中英双语，HTTP/Tauri 双轨 Transport） |
-| 功能点框架 | soma-feature：Feature trait + 注册表 + schemars JSON Schema（24 个内置功能点） |
+| 功能点框架 | soma-feature：Feature trait + 注册表 + schemars JSON Schema（25 个内置功能点） |
 | 视频处理 | FFmpeg（拼接/转场/字幕/混音/水印/静态水印去除）+ 剪映草稿导出 + yt-dlp 下载 |
 | 语音合成 | Edge TTS / Azure / SiliconFlow / ElevenLabs / Gemini / MiMo / 火山引擎 / 讯飞 / Fish-Speech S2 / HeyGem / 声音克隆 |
 | AI 模型 | DeepSeek / OpenAI / Qwen / Gemini 等 25+ 提供商 |
@@ -76,7 +85,7 @@ soma/
 │   └── CONFIG_GUIDE.md     # 完整配置指南（含 API Key 申请地址）
 ├── crates/                 # Rust 工作空间
 │   ├── soma-core/          # 核心模块（配置、模型、错误、签名算法、通知、字幕、数据导出）
-│   ├── soma-feature/       # 功能点框架（Feature trait + 注册表 + JSON Schema，24 个内置功能点）
+│   ├── soma-feature/       # 功能点框架（Feature trait + 注册表 + JSON Schema，25 个内置功能点）
 │   ├── soma-tts/           # 语音合成（11 种引擎 + 声音克隆）
 │   ├── soma-stock/         # 素材采集 + AI 视频生成 + 数字人 Provider（5 种）+ yt-dlp 下载 + 抖音直连
 │   ├── soma-video/         # 视频处理（FFmpeg 拼接/转场/字幕/混音/水印 + 剪映草稿导出 + 静态水印检测去除）
@@ -247,7 +256,7 @@ make dev       # 并行启动后端 (8090) 与前端开发服务器 (5273)
 
 ```bash
 # 后端（首次编译约 3-5 分钟）
-cargo run --release
+cargo run --release -p soma-server
 
 # 前端（新开终端）
 cd web && npm install && npm run dev
@@ -261,7 +270,7 @@ cd web && npm install && npm run dev
 
 后端 API 运行在 `http://localhost:8090`，前端运行在 `http://localhost:5273`（自动代理 `/api` 到后端）。
 
-**方式 B：桌面应用模式**（Tauri v2，0.1.2 新增）
+**方式 C：桌面应用开发模式**（Tauri v2，0.1.2 新增）
 
 ```bash
 make install-tauri    # 首次安装 Tauri CLI（cargo install tauri-cli）
@@ -279,7 +288,7 @@ make dev-tauri        # 启动桌面应用（debug 模式可用 make dev-tauri-d
 2. 按引导向导确认 API Key 已生效（也可在 **设置** 页面修改配置，页面顶部「环境状态」卡片可一键预检 FFmpeg/密钥/存储）
 3. 生成短视频：进入创作向导，填写视频主题（如"介绍人工智能的发展历程"），选择语言、段落数、画幅比例等，点击生成
 4. 生成数字人口播：上传一张人像照片（Live2D 模式选择卡通模型），输入口播文案（≤1000 字），选择语音，点击生成
-5. 单步功能：**工具箱** 中 24 个功能点可独立运行（如只做 TTS 合成、只生成字幕），另有视频下载/字幕处理/剪映草稿/通知推送/数据导出/视频去水印/抖音直连 7 个精选小工具
+5. 单步功能：**工具箱** 中 25 个功能点可独立运行（如只做 TTS 合成、只生成字幕），另有视频下载/字幕处理/剪映草稿/通知推送/数据导出/视频去水印/抖音直连 7 个精选小工具
 6. 任务页面实时查看进度，完成后可预览/下载成品视频
 
 ### 生成视频的完整流水线
@@ -357,7 +366,7 @@ cd web && npm run build
 
 # 后端会自动托管 web/dist 下的前端静态文件
 # 只需启动后端即可：
-cargo run --release
+cargo run --release -p soma-server
 
 # 访问 http://your-server:8090
 ```
@@ -421,8 +430,9 @@ CMD ["soma"]
 | `stream` | play / download | 视频流播放 / 下载 |
 | `config` | get / save | 配置读写 |
 | `upload` | upload / status | Upload-Post 跨平台发布 |
-| `features` | list / run / history | 功能点统一入口（24 个内置功能点，含输入输出 JSON Schema；裸调用产物落 `storage/features/`） |
+| `features` | list / run / history | 功能点统一入口（25 个内置功能点，含输入输出 JSON Schema；裸调用产物落 `storage/features/`） |
 | `image_story` | create / start / list / get / delete | 图片故事视频 |
+| `video_mix` | create / list / get / delete | 视频混剪（批量源视频 → 均匀采样片段 → 逐片段 AI 旁白 → 拼接成片） |
 | `download` | check / info / download / batch / extract_urls | yt-dlp 视频下载（1000+ 站点） |
 | `subtitle` | parse / convert / merge / translate / correct | 字幕解析 / 格式转换 / 合并 / LLM 翻译 / 校正 |
 | `jianying` | create | 剪映草稿导出（视频/音频 → draft_content.json） |
@@ -489,7 +499,7 @@ CMD ["soma"]
 [docs/](docs/) 目录为技术文档库，包含版本计划、方案调研、成本评估与系列实践文章：
 
 - [docs/README.md](docs/README.md) — 文档索引（调研 → 落地链路）
-- [0.1.2 升级计划](docs/0.1.2升级计划_功能点独立化与Tauri改造_2026-09-12.md) — 功能点独立化 + Tauri v2 桌面改造完整计划与 14 轮实施记录
+- [0.1.2 升级计划](docs/0.1.2升级计划_功能点独立化与Tauri改造_2026-09-12.md) — 功能点独立化 + Tauri v2 桌面改造完整计划与 16 轮实施记录
 - [开源项目集成清单](docs/开源项目集成-非Rust功能清单_2026-09-22.md) — NarratoAI / creatorhub / MediaCrawler 等开源项目功能集成情况（已实现 vs 需 Python 微服务桥接）
 - 数字人开源自部署方案评估（选型：EchoMimicV3-Flash）
 - EchoMimicV3-Flash 成本评估（GPU 服务器测算）

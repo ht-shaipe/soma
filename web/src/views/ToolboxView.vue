@@ -127,6 +127,14 @@
           <el-select v-else-if="f.options" v-model="formModel[f.name]" class="!w-full">
             <el-option v-for="o in f.options" :key="o" :label="o" :value="o" />
           </el-select>
+          <PathPicker
+            v-else-if="f.pathType"
+            v-model="formModel[f.name]"
+            :type="f.pathType"
+            :multiple="f.multiple"
+            :placeholder="f.placeholder"
+            :filters="f.fileFilters"
+          />
           <el-input
             v-else-if="f.type === 'textarea'"
             v-model="formModel[f.name]"
@@ -175,7 +183,9 @@
 
       <div v-if="resultJson" class="tb-result-box">
         <div class="tb-result-title">{{ $t('toolbox.result') }}</div>
-        <pre class="tb-result-json">{{ resultJson }}</pre>
+        <el-scrollbar max-height="300px">
+          <pre class="tb-result-json">{{ resultJson }}</pre>
+        </el-scrollbar>
       </div>
     </el-dialog>
 
@@ -404,7 +414,9 @@
         <div v-if="result.data && result.data !== null" class="section-title !mt-5">
           {{ $t('workbench.outputData') }}
         </div>
-        <pre v-if="result.data && result.data !== null" class="wb-json">{{ prettyJson(result.data) }}</pre>
+        <el-scrollbar v-if="result.data && result.data !== null" max-height="260px">
+          <pre class="wb-json">{{ prettyJson(result.data) }}</pre>
+        </el-scrollbar>
       </template>
       <template #footer>
         <el-button @click="resultVisible = false">{{ $t('common.close') }}</el-button>
@@ -429,7 +441,9 @@
             <span class="wb-history-time">{{ formatTime(r.finished_at) }}</span>
             <span class="wb-history-duration">{{ r.duration_ms }} ms</span>
           </div>
-          <pre class="wb-json wb-json-small">{{ prettyJson(r.data) }}</pre>
+          <el-scrollbar max-height="140px">
+            <pre class="wb-json wb-json-small">{{ prettyJson(r.data) }}</pre>
+          </el-scrollbar>
           <div v-for="a in r.artifacts" :key="a.path" class="wb-history-artifact">
             <el-icon><Document /></el-icon>
             <span class="wb-artifact-name">{{ a.name }}</span>
@@ -451,6 +465,7 @@ import { ElMessage } from 'element-plus'
 import { ArrowDown, Bell, DataAnalysis, Document, Download, Film, Link, MagicStick, Search, Refresh, FolderOpened, Delete } from '@element-plus/icons-vue'
 import api, { extractData } from '@/api'
 import { open } from '@tauri-apps/plugin-dialog'
+import PathPicker from '@/components/PathPicker.vue'
 import {
   convertSubtitle,
   createJianyingDraft,
@@ -483,6 +498,9 @@ interface ToolField {
   min?: number
   max?: number
   step?: number
+  pathType?: 'file' | 'directory'
+  fileFilters?: { name: string; extensions: string[] }[]
+  multiple?: boolean
 }
 
 interface ToolAction {
@@ -528,7 +546,7 @@ const tools: Tool[] = [
     descKey: 'toolbox.tools.download.desc',
     fields: [
       { name: 'url', labelKey: 'toolbox.f.url', type: 'input', placeholder: 'https://...' },
-      { name: 'saveDir', labelKey: 'toolbox.f.saveDir', type: 'input' },
+      { name: 'saveDir', labelKey: 'toolbox.f.saveDir', type: 'input', pathType: 'directory' },
       { name: 'audioOnly', labelKey: 'toolbox.f.audioOnly', type: 'switch' },
       { name: 'proxy', labelKey: 'toolbox.f.proxy', type: 'input', placeholder: 'http://127.0.0.1:7890' },
     ],
@@ -589,9 +607,9 @@ const tools: Tool[] = [
     titleKey: 'toolbox.tools.subtitle.title',
     descKey: 'toolbox.tools.subtitle.desc',
     fields: [
-      { name: 'inputPath', labelKey: 'toolbox.f.inputPath', type: 'input', placeholder: 'storage/.../*.srt' },
-      { name: 'paths', labelKey: 'toolbox.f.paths', type: 'textarea', placeholder: 'one path per line' },
-      { name: 'outputPath', labelKey: 'toolbox.f.outputPath', type: 'input' },
+      { name: 'inputPath', labelKey: 'toolbox.f.inputPath', type: 'input', placeholder: 'storage/.../*.srt', pathType: 'file', fileFilters: [{ name: '字幕文件', extensions: ['srt', 'ass', 'vtt', 'sub', 'smi'] }] },
+      { name: 'paths', labelKey: 'toolbox.f.paths', type: 'textarea', placeholder: 'one path per line', pathType: 'file', multiple: true, fileFilters: [{ name: '字幕文件', extensions: ['srt', 'ass', 'vtt', 'sub', 'smi'] }] },
+      { name: 'outputPath', labelKey: 'toolbox.f.outputPath', type: 'input', pathType: 'file', fileFilters: [{ name: '字幕文件', extensions: ['srt', 'ass', 'vtt'] }] },
       { name: 'targetLang', labelKey: 'toolbox.f.targetLang', type: 'input', placeholder: 'en' },
     ],
     actions: [
@@ -623,9 +641,9 @@ const tools: Tool[] = [
     descKey: 'toolbox.tools.jianying.desc',
     fields: [
       { name: 'name', labelKey: 'toolbox.f.name', type: 'input', defaultValue: 'soma_draft' },
-      { name: 'videos', labelKey: 'toolbox.f.videos', type: 'textarea', placeholder: 'one video path per line' },
-      { name: 'audio', labelKey: 'toolbox.f.audio', type: 'input' },
-      { name: 'outputDir', labelKey: 'toolbox.f.outputDir', type: 'input', placeholder: 'storage/jianying/' },
+      { name: 'videos', labelKey: 'toolbox.f.videos', type: 'textarea', placeholder: 'one video path per line', pathType: 'file', multiple: true, fileFilters: [{ name: '视频文件', extensions: ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'] }] },
+      { name: 'audio', labelKey: 'toolbox.f.audio', type: 'input', pathType: 'file', fileFilters: [{ name: '音频文件', extensions: ['mp3', 'wav', 'aac', 'flac', 'ogg', 'm4a', 'wma'] }] },
+      { name: 'outputDir', labelKey: 'toolbox.f.outputDir', type: 'input', placeholder: 'storage/jianying/', pathType: 'directory' },
       { name: 'width', labelKey: 'toolbox.f.width', type: 'number', defaultValue: 1920 },
       { name: 'height', labelKey: 'toolbox.f.height', type: 'number', defaultValue: 1080 },
     ],
@@ -687,8 +705,8 @@ const tools: Tool[] = [
     descKey: 'toolbox.tools.dataexport.desc',
     fields: [
       { name: 'data', labelKey: 'toolbox.f.data', type: 'textarea', placeholder: '[{"k": "v"}]' },
-      { name: 'inputPath', labelKey: 'toolbox.f.inputPath', type: 'input', placeholder: 'input.json / input.jsonl' },
-      { name: 'outputPath', labelKey: 'toolbox.f.outputPath', type: 'input', placeholder: 'output.csv' },
+      { name: 'inputPath', labelKey: 'toolbox.f.inputPath', type: 'input', placeholder: 'input.json / input.jsonl', pathType: 'file', fileFilters: [{ name: '数据文件', extensions: ['json', 'jsonl', 'csv'] }] },
+      { name: 'outputPath', labelKey: 'toolbox.f.outputPath', type: 'input', placeholder: 'output.csv', pathType: 'file', fileFilters: [{ name: '数据文件', extensions: ['csv', 'json', 'jsonl'] }] },
       { name: 'format', labelKey: 'toolbox.f.format', type: 'select', options: ['auto', 'csv', 'json', 'jsonl'], defaultValue: 'auto' },
     ],
     actions: [
@@ -723,13 +741,13 @@ const tools: Tool[] = [
     titleKey: 'toolbox.tools.watermark.title',
     descKey: 'toolbox.tools.watermark.desc',
     fields: [
-      { name: 'videoPath', labelKey: 'toolbox.f.videoPath', type: 'input', placeholder: 'storage/tasks/.../final.mp4' },
+      { name: 'videoPath', labelKey: 'toolbox.f.videoPath', type: 'input', placeholder: 'storage/tasks/.../final.mp4', pathType: 'file', fileFilters: [{ name: '视频文件', extensions: ['mp4', 'avi', 'mov', 'mkv', 'webm', 'flv', 'wmv'] }] },
       { name: 'keyframes', labelKey: 'toolbox.f.keyframes', type: 'number', defaultValue: 30, min: 2, max: 120 },
       { name: 'gradThreshold', labelKey: 'toolbox.f.gradThreshold', type: 'number', defaultValue: 8, min: 0.5, max: 120, step: 0.5 },
       { name: 'maskThreshold', labelKey: 'toolbox.f.maskThreshold', type: 'number', defaultValue: 0.2, min: 0.01, max: 0.99, step: 0.05 },
       { name: 'blurSigma', labelKey: 'toolbox.f.blurSigma', type: 'number', defaultValue: 2, min: 0.5, max: 10, step: 0.5 },
-      { name: 'maskPath', labelKey: 'toolbox.f.maskPath', type: 'input' },
-      { name: 'outputDir', labelKey: 'toolbox.f.outputDir', type: 'input', placeholder: 'storage/watermark/' },
+      { name: 'maskPath', labelKey: 'toolbox.f.maskPath', type: 'input', pathType: 'file', fileFilters: [{ name: '图片文件', extensions: ['png', 'jpg', 'jpeg', 'bmp', 'tiff'] }] },
+      { name: 'outputDir', labelKey: 'toolbox.f.outputDir', type: 'input', placeholder: 'storage/watermark/', pathType: 'directory' },
       { name: 'codec', labelKey: 'toolbox.f.codec', type: 'select', options: ['libx264', 'libx265'], defaultValue: 'libx264' },
       { name: 'crf', labelKey: 'toolbox.f.crf', type: 'number', defaultValue: 18, min: 0, max: 51 },
     ],
@@ -1525,8 +1543,6 @@ async function copyText(text: string) {
   font-size: 12px;
   line-height: 1.7;
   padding: 14px;
-  max-height: 300px;
-  overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
 }
@@ -1750,14 +1766,11 @@ async function copyText(text: string) {
   font-size: 12px;
   line-height: 1.7;
   padding: 14px;
-  max-height: 260px;
-  overflow: auto;
   white-space: pre-wrap;
   word-break: break-all;
 }
 
 .wb-json-small {
-  max-height: 140px;
   margin-top: 8px;
 }
 

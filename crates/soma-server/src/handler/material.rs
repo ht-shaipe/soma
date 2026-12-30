@@ -177,6 +177,11 @@ async fn delete_portrait(param: &RequestParameter) -> Result<Value> {
 }
 
 /// 处理素材文件上传（multipart/form-data）
+/// 素材上传允许的视频扩展名（小写）
+const MATERIAL_VIDEO_FILE_TYPES: &[&str] = &[
+    "mp4", "mov", "avi", "mkv", "webm", "flv", "m4v", "wmv", "ts", "mpg", "mpeg",
+];
+
 pub async fn upload_file(mut payload: Multipart) -> HttpResponse {
     let material_dir = utils::storage_dir("materials", true);
     std::fs::create_dir_all(&material_dir).ok();
@@ -193,14 +198,44 @@ pub async fn upload_file(mut payload: Multipart) -> HttpResponse {
             continue;
         }
 
-        let dest_path = material_dir.join(&filename);
+        // 文件名消毒（去除路径成分，防穿越）
+        let safe_filename = match utils::sanitize_upload_filename(&filename) {
+            Ok(n) => n,
+            Err(_) => {
+                let resp = tube_web::response::get_error(error!("文件名不合法"));
+                return resp.unwrap_or(HttpResponse::BadRequest().finish());
+            }
+        };
+
+        // 视频扩展名白名单
+        let ext = std::path::Path::new(&safe_filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
+        if !MATERIAL_VIDEO_FILE_TYPES.contains(&ext.as_str()) {
+            let resp = tube_web::response::get_error(error!(
+                "仅支持 {} 格式的视频素材",
+                MATERIAL_VIDEO_FILE_TYPES.join("/").to_uppercase()
+            ));
+            return resp.unwrap_or(HttpResponse::BadRequest().finish());
+        }
+
         let mut body = Vec::new();
         while let Some(Ok(chunk)) = field.next().await {
             body.extend_from_slice(&chunk);
         }
 
-        if std::fs::write(&dest_path, &body).is_ok() {
-            saved_name = filename;
+        // UUID 重命名，避免同名覆盖与非法字符
+        let uuid_name = format!("{}.{}", utils::get_uuid(), ext);
+        let dest_path = material_dir.join(&uuid_name);
+
+        match std::fs::write(&dest_path, &body) {
+            Ok(_) => saved_name = uuid_name,
+            Err(e) => {
+                let resp = tube_web::response::get_error(error!("存储空间不足，上传失败: {}", e));
+                return resp.unwrap_or(HttpResponse::BadRequest().finish());
+            }
         }
     }
 

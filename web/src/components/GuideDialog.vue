@@ -8,6 +8,7 @@
     destroy-on-close
     class="guide-dialog"
   >
+    <el-scrollbar max-height="65vh">
     <div class="guide-content">
       <el-steps :active="activeStep" align-center class="guide-steps">
         <el-step :title="$t('guide.step1.short')" />
@@ -222,15 +223,13 @@
         </div>
       </div>
     </div>
+    </el-scrollbar>
 
     <template #footer>
-      <div class="guide-footer">
-        <el-checkbox v-if="activeStep === 4" v-model="dontShowAgain">{{ $t('guide.dontShowAgain') }}</el-checkbox>
-        <div class="footer-buttons">
-          <el-button v-if="activeStep > 0" @click="activeStep--">{{ $t('guide.prev') }}</el-button>
-          <el-button v-if="activeStep < 4" type="primary" @click="activeStep++">{{ $t('guide.next') }}</el-button>
-          <el-button v-if="activeStep === 4" type="success" @click="onClose">{{ $t('guide.start') }}</el-button>
-        </div>
+      <div class="footer-buttons">
+        <el-button v-if="activeStep > 0" @click="activeStep--">{{ $t('guide.prev') }}</el-button>
+        <el-button v-if="activeStep < 4" type="primary" @click="activeStep++">{{ $t('guide.next') }}</el-button>
+        <el-button v-if="activeStep === 4" type="success" @click="onClose">{{ $t('guide.start') }}</el-button>
       </div>
     </template>
   </el-dialog>
@@ -245,7 +244,6 @@ const { t } = useI18n()
 
 const visible = ref(false)
 const activeStep = ref(0)
-const dontShowAgain = ref(false)
 
 const llmProviders = computed(() => [
   { name: 'Ollama', needKey: false, defaultModel: 'llama3', url: 'https://ollama.com', urlText: 'ollama.com' },
@@ -288,14 +286,11 @@ const aivideoProviders = computed(() => [
 
 function open() {
   activeStep.value = 0
-  dontShowAgain.value = false
+  localStorage.setItem('soma-guide-dismissed', 'true')
   visible.value = true
 }
 
 function onClose() {
-  if (dontShowAgain.value) {
-    localStorage.setItem('soma-guide-dismissed', 'true')
-  }
   visible.value = false
 }
 
@@ -309,8 +304,6 @@ defineExpose({ open, shouldShowOnFirstUse })
 <style scoped>
 .guide-dialog :deep(.el-dialog__body) {
   padding: 16px 20px;
-  max-height: 65vh;
-  overflow-y: auto;
 }
 
 .guide-steps {
@@ -418,13 +411,6 @@ defineExpose({ open, shouldShowOnFirstUse })
   color: var(--el-text-color-regular);
   font-size: 13px;
   margin: 4px 0 0;
-}
-
-.guide-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
 }
 
 .footer-buttons {

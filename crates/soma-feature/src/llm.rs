@@ -48,8 +48,9 @@ pub async fn generate_script(
     system_prompt: &str,
     conf: &AppConfig,
 ) -> Result<String, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let intent_desc = format!(
         "主题：{}\n风格：{}\n情感基调：{}\n目标受众：{}\n时长建议：{}\n目标平台：{}",
@@ -155,8 +156,9 @@ pub async fn generate_terms(
     amount: usize,
     conf: &AppConfig,
 ) -> Result<Vec<String>, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let sys_msg = format!(
         "你是一个视频素材搜索关键词提取专家。请从给定的视频脚本中提取{}个最适合搜索视频素材的关键词。\
@@ -208,8 +210,9 @@ pub async fn generate_narration(
     language: &str,
     conf: &AppConfig,
 ) -> Result<String, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let storyboard_hint = if let Some(scenes) = storyboard.as_array() {
         if !scenes.is_empty() {
@@ -413,8 +416,9 @@ pub async fn generate_intent(
         }));
     }
 
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let sys_msg = "你是一个短视频创意策划专家。请根据用户的简短描述，提炼出结构化的视频创作参数。\
                    以JSON格式输出，包含以下字段：\n\
@@ -475,8 +479,9 @@ pub async fn generate_storyboard(
     intent: &serde_json::Value,
     conf: &AppConfig,
 ) -> Result<Vec<StoryboardScene>, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let style = intent.get("style").and_then(|v| v.as_str()).unwrap_or("");
     let mood = intent.get("mood").and_then(|v| v.as_str()).unwrap_or("");
@@ -693,8 +698,9 @@ pub async fn generate_social_metadata(
     platform: &str,
     conf: &AppConfig,
 ) -> Result<serde_json::Value, SomaError> {
-    let (llm_provider, api_key, model_name) = get_provider_config(provider, conf)?;
-    let llm = create_llm(provider, llm_provider, conf, &api_key);
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
 
     let spec = get_social_platform_spec(platform);
     let label = get_social_platform_label(platform);
@@ -869,25 +875,127 @@ fn clean_llm_output(text: &str) -> String {
 /// 返回：(LlmProvider, api_key, model_name) 三元组，或配置错误
 /// 创建 LLM 客户端：openai 提供商支持 `openai_base_url` 自定义端点
 /// （本地网关 / 自建 OpenAI 兼容服务），其余走 kit 工厂固定映射
-fn create_llm(
-    provider: &str,
-    llm_provider: LlmProvider,
-    conf: &AppConfig,
-    api_key: &str,
-) -> Box<dyn LlmService> {
-    if provider == "openai" {
-        if let Some(base) = conf
-            .app
+/// 解析后的模型端点：provider/凭据/端点/模型的一次性聚合
+///
+/// 由 [`resolve_text_model`] / [`resolve_vision_model`] 生成，
+/// 交 [`create_llm_endpoint`] 构造 LLM 服务实例。
+pub struct ModelEndpoint {
+    /// 提供商名称（与 [app].llm_provider 同一取值体系）
+    pub provider: String,
+    /// kit 提供商枚举（无自定义 base_url 时走 LlmFactory 内置端点）
+    pub llm_provider: LlmProvider,
+    /// API Key
+    pub api_key: String,
+    /// OpenAI 兼容 base_url（Some 时优先于内置端点）
+    pub base_url: Option<String>,
+    /// 模型名称
+    pub model: String,
+}
+
+/// 按提供商名构造基线端点（key/model 来自该 provider 的既有 *_api_key/*_model_name 字段）
+fn endpoint_from_provider(provider: &str, conf: &AppConfig) -> ModelEndpoint {
+    let (llm_provider, api_key, model) = get_provider_config(provider, conf).unwrap_or((
+        LlmProvider::ChatGPT,
+        String::new(),
+        String::new(),
+    ));
+    let base_url = if provider == "openai" {
+        conf.app
             .openai_base_url
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+    } else {
+        None
+    };
+    ModelEndpoint {
+        provider: provider.to_string(),
+        llm_provider,
+        api_key,
+        base_url,
+        model,
+    }
+}
+
+/// 解析文本类模型端点（意图/脚本/旁白/文章/分段/字幕翻译）
+///
+/// - `provider_hint` 为 `Some(非空)`（工具箱按 provider 裸调用）时：直接使用该 provider
+///   的标准配置，`[models.text]` 不参与（保留既有显式覆盖语义）
+/// - 为 `None`/空时：`[models.text]` 逐字段覆盖 → `[app]` 全局回退
+pub fn resolve_text_model(provider_hint: Option<&str>, conf: &AppConfig) -> ModelEndpoint {
+    let hinted = provider_hint.filter(|s| !s.trim().is_empty());
+    if let Some(p) = hinted {
+        return endpoint_from_provider(p, conf);
+    }
+    let role = &conf.models.text;
+    let provider = soma_core::config::ModelSection::non_empty(role.provider.as_deref())
+        .unwrap_or_else(|| {
+            conf.app
+                .llm_provider
+                .as_deref()
+                .unwrap_or("openai")
+                .to_string()
+        });
+    let mut ep = endpoint_from_provider(&provider, conf);
+    if let Some(k) = soma_core::config::ModelSection::non_empty(role.api_key.as_deref()) {
+        ep.api_key = k;
+    }
+    if let Some(b) = soma_core::config::ModelSection::non_empty(role.base_url.as_deref()) {
+        ep.base_url = Some(b);
+    }
+    if let Some(m) = soma_core::config::ModelSection::non_empty(role.model.as_deref()) {
+        ep.model = m;
+    }
+    ep
+}
+
+/// 解析视觉类模型端点（混剪关键帧内容审查，需支持图像输入）
+///
+/// `[models.vision]` 覆盖 → `[app].openai_vision_model_name`（仅 openai 系）→ 文本端点继承
+pub fn resolve_vision_model(conf: &AppConfig) -> ModelEndpoint {
+    let mut ep = resolve_text_model(None, conf);
+    let role = &conf.models.vision;
+
+    if let Some(p) = soma_core::config::ModelSection::non_empty(role.provider.as_deref()) {
+        ep.provider = p.clone();
+        let base = endpoint_from_provider(&p, conf);
+        ep.llm_provider = base.llm_provider;
+        ep.model = base.model;
+        // 切换 provider 后，凭据/端点以新 provider 的标准配置为基线：
+        // 文本端点的 key/base_url 属于另一个 provider，带过去调用必然鉴权失败
+        //（[models.vision].api_key/base_url 的显式覆盖在下方仍然生效）
+        ep.api_key = base.api_key;
+        ep.base_url = base.base_url;
+    }
+    if let Some(k) = soma_core::config::ModelSection::non_empty(role.api_key.as_deref()) {
+        ep.api_key = k;
+    }
+    if let Some(b) = soma_core::config::ModelSection::non_empty(role.base_url.as_deref()) {
+        ep.base_url = Some(b);
+    }
+    if let Some(m) = soma_core::config::ModelSection::non_empty(role.model.as_deref()) {
+        ep.model = m;
+    } else if ep.provider == "openai" {
+        if let Some(m) =
+            soma_core::config::ModelSection::non_empty(conf.app.openai_vision_model_name.as_deref())
         {
-            let (host, path) = split_openai_base(base);
-            return Box::new(OpenAICompatible::new(&host, &path, api_key));
+            ep.model = m;
         }
     }
-    LlmFactory::create(llm_provider, api_key)
+    ep
+}
+
+/// 从模型端点构造 LLM 服务：有自定义 base_url 走 OpenAI 兼容协议，否则走 kit 内置端点
+pub fn create_llm_endpoint(ep: &ModelEndpoint) -> Box<dyn LlmService> {
+    if let Some(base) = ep
+        .base_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let (host, path) = split_openai_base(base);
+        return Box::new(OpenAICompatible::new(&host, &path, &ep.api_key));
+    }
+    LlmFactory::create(ep.llm_provider, &ep.api_key)
 }
 
 /// 拆分 OpenAI 兼容 base_url 为 (host, api 版本前缀)；
@@ -1231,5 +1339,680 @@ fn strip_code_fence(text: &str) -> String {
         RE_CODE_FENCE_CLOSE.replace(&t, "").trim().to_string()
     } else {
         t.to_string()
+    }
+}
+
+// ============ llm.mix_narration：混剪片段旁白介绍词 ============
+
+/// 混剪片段上下文（生成介绍词的输入）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct MixClipContext {
+    /// 片段编号（从 1 开始）
+    pub clip_id: u32,
+    /// 源视频显示名
+    pub source_name: String,
+    /// 片段时长（秒）
+    pub duration: f64,
+    /// 用户对该片段的可选描述
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+/// 混剪旁白：为每个片段生成一句口语化介绍词
+///
+/// 输入片段清单（编号/源名/时长/可选用户描述），输出逐片段旁白。
+/// 注意：系统无法读取视频画面内容，介绍词依据主题、源文件名与用户描述撰写。
+/// JSON 解析失败或条目缺失时返回 Err，由调用方决定降级策略。
+pub async fn generate_mix_narration(
+    provider: &str,
+    subject: &str,
+    language: &str,
+    clips: &[MixClipContext],
+    conf: &AppConfig,
+) -> Result<Vec<(u32, String)>, SomaError> {
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
+
+    let lang_instruction = if language.is_empty() || language == "zh-CN" {
+        "中文"
+    } else if language == "en-US" {
+        "English"
+    } else {
+        language
+    };
+
+    let mut clip_lines = String::new();
+    for c in clips {
+        let desc = c
+            .description
+            .as_deref()
+            .map(|d| format!("，用户描述：{}", d))
+            .unwrap_or_default();
+        clip_lines.push_str(&format!(
+            "- clip_id={}: 源视频「{}」（片段时长 {:.1} 秒）{}\n",
+            c.clip_id, c.source_name, c.duration, desc
+        ));
+    }
+
+    let sys_msg = format!(
+        "你是一个专业的短视频旁白撰稿人。用户正在把多个视频片段混剪成一条成片，\
+         需要为每个片段写一句衔接自然的口语化介绍词。\n\
+         要求：\n\
+         1. 每个片段一句介绍词，围绕统一主题「{subject}」展开，相邻片段用承接词衔接（如「接下来」「再来看」）\n\
+         2. 介绍词适合 TTS 朗读，简短有力，每个不超过 40 字\n\
+         3. 语言：{lang_instruction}\n\
+         4. 只输出 JSON 数组，不要代码围栏或任何解释，格式：\n\
+         [{{\"clip_id\": 1, \"narration\": \"介绍词\"}}]\n\
+         clip_id 必须与输入一一对应，条目数必须等于 {}",
+        clips.len()
+    );
+
+    let user_msg = format!("混剪主题：{}\n片段清单：\n{}", subject, clip_lines);
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg}
+        ],
+        "temperature": 0.5,
+        "max_tokens": 2048,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = llm
+        .chat(&body_value)
+        .await
+        .map_err(|e| SomaError::Llm(format!("LLM mix narration failed: {:?}", e)))?;
+
+    let content = extract_content_from_response(&result)?;
+    let content = clean_llm_output(&content);
+    parse_mix_narration_output(&content, clips)
+}
+
+/// 解析混剪旁白 LLM 输出（容忍代码围栏与前后杂文）
+fn parse_mix_narration_output(
+    content: &str,
+    clips: &[MixClipContext],
+) -> Result<Vec<(u32, String)>, SomaError> {
+    #[derive(serde::Deserialize)]
+    struct Item {
+        clip_id: u32,
+        narration: String,
+    }
+
+    let stripped = strip_code_fence(content);
+    let mut parsed: Option<Vec<Item>> = None;
+
+    if let Ok(items) = serde_json::from_str::<Vec<Item>>(&stripped) {
+        parsed = Some(items);
+    } else if let Ok(re) = regex::Regex::new(r"(?s)\[.*\]") {
+        if let Some(caps) = re.find(&stripped) {
+            if let Ok(items) = serde_json::from_str::<Vec<Item>>(caps.as_str()) {
+                parsed = Some(items);
+            }
+        }
+    }
+
+    // 防御：整体是含 items 字段的对象时取字段（E2E 实测过的 LLM 输出形态）
+    if parsed.is_none() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&stripped) {
+            if let Some(arr) = v.get("items").and_then(|x| x.as_array()) {
+                parsed =
+                    serde_json::from_value::<Vec<Item>>(serde_json::Value::Array(arr.clone())).ok();
+            }
+        }
+    }
+
+    let items = parsed.ok_or_else(|| {
+        // 按字符截取：中文按字节切会落在多字节字符中间直接 panic
+        SomaError::Llm(format!(
+            "混剪旁白 JSON 解析失败: {}",
+            content.chars().take(200).collect::<String>()
+        ))
+    })?;
+
+    let mut result = Vec::new();
+    for c in clips {
+        match items.iter().find(|it| it.clip_id == c.clip_id) {
+            Some(item) => result.push((c.clip_id, item.narration.clone())),
+            None => {
+                return Err(SomaError::Llm(format!(
+                    "混剪旁白缺少 clip_id={} 的条目",
+                    c.clip_id
+                )))
+            }
+        }
+    }
+    Ok(result)
+}
+
+// ===== 混剪内容审查与文章式智能方案 =====
+
+/// 文章片段方案：LLM 把解说文章的句子分组，并为每组分配最契合的画面
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ArticleSegment {
+    /// 源视频索引（从 0 开始）
+    pub source_index: usize,
+    /// 该片段覆盖的文章句子编号（按文章顺序）
+    ///
+    /// 注意：截取起点（start）不由 LLM 给出——它没有逐秒的画面依据；
+    /// 由调用方按源内均匀采样确定性生成，保证画面分布可预期。
+    pub sentence_ids: Vec<usize>,
+}
+
+/// 把解说文章按句读切分为句子（保留标点，丢弃空白句）
+///
+/// 仅按句末标点切分，换行不作为断句依据（LLM 文章的段落换行会产生超短句）。
+pub fn split_article_sentences(article: &str) -> Vec<String> {
+    let mut sentences: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    for ch in article.chars() {
+        cur.push(ch);
+        if matches!(ch, '。' | '！' | '？' | '!' | '?' | '；' | ';') {
+            let sentence = cur.trim().to_string();
+            if !sentence.is_empty() {
+                sentences.push(sentence);
+            }
+            cur.clear();
+        }
+    }
+    let tail = cur.trim().to_string();
+    if !tail.is_empty() {
+        sentences.push(tail);
+    }
+    sentences
+}
+
+/// 自动分组：按字数把句子聚成片段（LLM 分段失败时的降级策略）
+pub fn group_sentences_auto(sentences: &[String]) -> Vec<Vec<usize>> {
+    const TARGET_CHARS: usize = 35;
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut cur: Vec<usize> = Vec::new();
+    let mut chars = 0usize;
+    for (i, sentence) in sentences.iter().enumerate() {
+        cur.push(i);
+        chars += sentence.chars().count();
+        if chars >= TARGET_CHARS {
+            groups.push(std::mem::take(&mut cur));
+            chars = 0;
+        }
+    }
+    if !cur.is_empty() {
+        groups.push(cur);
+    }
+    groups
+}
+
+/// 将图片文件读取并编码为 data URL
+fn image_to_data_url(path: &str) -> Result<String, SomaError> {
+    use base64::Engine;
+    let data = std::fs::read(path).map_err(|e| SomaError::Llm(format!("读取关键帧失败: {}", e)))?;
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&data);
+    Ok(format!("data:image/jpeg;base64,{}", b64))
+}
+
+/// 带指数退避的 LLM chat 重试封装（500ms 起步，逐次翻倍）
+async fn chat_with_retry(
+    llm: &dyn LlmService,
+    body: &tube::Value,
+    attempts: usize,
+    what: &str,
+) -> Result<tube::Value, SomaError> {
+    let mut last_err: Option<String> = None;
+    for i in 0..attempts {
+        match llm.chat(body).await {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                log::warn!("{} 第 {}/{} 次调用失败: {}", what, i + 1, attempts, e);
+                last_err = Some(format!("{:?}", e));
+                if i + 1 < attempts {
+                    tokio::time::sleep(std::time::Duration::from_millis(
+                        500u64 * 2u64.pow(i as u32),
+                    ))
+                    .await;
+                }
+            }
+        }
+    }
+    Err(SomaError::Llm(format!(
+        "{} 重试 {} 次后仍失败: {}",
+        what,
+        attempts,
+        last_err.unwrap_or_default()
+    )))
+}
+
+/// 分析单个视频内容：将关键帧（带时间标签）与原声转写发送给多模态 LLM，返回内容描述
+///
+/// - `provider`: LLM 提供商名称
+/// - `video_name`: 视频文件名
+/// - `video_description`: 用户可选填的视频简介
+/// - `video_duration`: 视频总时长（秒），用于让 LLM 的"时间点"描述有依据
+/// - `keyframes`: 关键帧列表（采集时刻秒, 图片路径）
+/// - `transcript`: 原声转写文本（whisper 可用时有值；描述需结合人声内容）
+/// - `conf`: 全局配置
+pub async fn analyze_video_content(
+    _provider: &str,
+    video_name: &str,
+    video_description: Option<&str>,
+    video_duration: f64,
+    keyframes: &[(f64, String)],
+    transcript: Option<&str>,
+    conf: &AppConfig,
+) -> Result<String, SomaError> {
+    let endpoint = resolve_vision_model(conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
+
+    let transcript_block = transcript
+        .map(|t| {
+            format!(
+                "\n\n该视频的原声转写文本（画面内容需与它相互印证）：\n{}",
+                t
+            )
+        })
+        .unwrap_or_default();
+
+    let sys_msg = format!(
+        "你是一个专业的视频内容分析师。用户会给你一组从视频中按时间均匀提取的关键帧截图，\
+        并告知视频总时长与每个关键帧的采集时刻，请输出一份结构化的视频内容描述。\n\
+        要求：\n\
+        1. 描述视频的整体主题和风格\n\
+        2. 按时间顺序列出关键画面内容，时间点必须使用给定的采集时刻（不要自己编造）\n\
+        3. 标注画面中的亮点/精彩片段（如人物特写、风景全景、动作场面等）\n\
+        4. 若提供了原声转写文本，请把人声里提到的内容与画面结合描述\n\
+        5. 用简洁的中文输出，不超过 300 字{}",
+        transcript_block
+    );
+
+    let desc_line = video_description
+        .map(|d| format!("用户提供的简介：{}\n", d))
+        .unwrap_or_default();
+
+    let frame_list = keyframes
+        .iter()
+        .enumerate()
+        .map(|(k, (t, _))| format!("第 {} 帧 = 第 {:.1} 秒画面；", k + 1, t))
+        .collect::<String>();
+
+    let user_text = format!(
+        "视频文件名：{}（总时长 {:.1} 秒）\n关键帧采集时刻：{}{}请分析以下关键帧画面内容：",
+        video_name, video_duration, frame_list, desc_line
+    );
+
+    let mut content_items = vec![serde_json::json!({
+        "type": "text",
+        "text": user_text
+    })];
+
+    for (_, kf_path) in keyframes {
+        match image_to_data_url(kf_path) {
+            Ok(data_url) => {
+                content_items.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": { "url": data_url }
+                }));
+            }
+            Err(e) => {
+                log::warn!("跳过关键帧 {}: {}", kf_path, e);
+            }
+        }
+    }
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": content_items}
+        ],
+        "temperature": 0.3,
+        "max_tokens": 2048,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = chat_with_retry(&*llm, &body_value, 3, "视频内容分析").await?;
+
+    let content = extract_content_from_response(&result)?;
+    Ok(clean_llm_output(&content))
+}
+
+/// 根据画面内容审查文档生成一篇完整的解说文章
+///
+/// 文章是混剪成片的配音文案：基于画面实际内容成文，一气呵成，
+/// 不逐个介绍视频、不提文件名；主题仅作方向参考。
+///
+/// - `provider`: LLM 提供商名称
+/// - `subject`: 混剪主题（方向参考）
+/// - `content_review`: 所有视频的内容审查文档（画面分析 + 原声转写，拼接文本）
+/// - `sources`: 源视频信息列表（名称、时长、简介、原声转写摘要）
+/// - `target_seconds`: 成片目标时长（秒），文章字数按它控制
+/// - `conf`: 全局配置
+pub async fn generate_mix_article(
+    provider: &str,
+    subject: &str,
+    content_review: &str,
+    sources: &[(String, f64, Option<String>, Option<String>)],
+    target_seconds: u32,
+    conf: &AppConfig,
+) -> Result<String, SomaError> {
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
+
+    let mut source_lines = String::new();
+    for (i, (name, dur, desc, transcript)) in sources.iter().enumerate() {
+        let desc_str = desc
+            .as_deref()
+            .map(|d| format!("，简介：{}", d))
+            .unwrap_or_default();
+        let ts_str = transcript
+            .as_deref()
+            .map(|t| format!("，原声要点：{}", t))
+            .unwrap_or_default();
+        source_lines.push_str(&format!(
+            "- 素材{}「{}」：时长 {:.1}s{}{}\n",
+            i, name, dur, desc_str, ts_str
+        ));
+    }
+
+    // 中文配音约 4.2 字/秒：按目标成片时长换算文章字数区间
+    let target_chars = (target_seconds as f64 * 4.2) as usize;
+    let char_lo = (target_chars * 4 / 5).max(60);
+    let char_hi = target_chars * 6 / 5;
+
+    let sys_msg = format!(
+        "你是一个短视频解说文案作者。用户提供了多段源视频的画面内容分析与原声转写和一个混剪主题，\
+        请根据素材的实际内容写一篇完整连贯的解说文章，作为成片的配音文案。\n\
+        要求：\n\
+        1. 文章的核心素材必须是素材中的实际内容：人物、场景、动作、事件、原声里说到的话题\n\
+        2. 主题「{}」只作为大致方向参考；若主题与素材内容关联不大，以素材内容为准\n\
+        3. 这是一篇完整的文章：开头引入、中间展开、结尾收束，全文一气呵成\n\
+        4. 严禁逐个介绍视频（如“这段视频里”“下一个视频”），严禁提到文件名，听众只会听到一篇流畅的文章\n\
+        5. 语言口语化、有感染力，适合配音朗读\n\
+        6. 全文 {}~{} 字（成片目标时长 {} 秒，字数必须严格控制，宁短勿长），直接输出正文，不要标题、不要解释",
+        subject, char_lo, char_hi, target_seconds
+    );
+
+    let user_msg = format!(
+        "混剪主题：{}\n\n画面素材清单：\n{}\n画面与原声分析文档：\n{}",
+        subject, source_lines, content_review
+    );
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg}
+        ],
+        "temperature": 0.7,
+        "max_tokens": 4096,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = chat_with_retry(&*llm, &body_value, 3, "解说文章生成").await?;
+
+    let content = extract_content_from_response(&result)?;
+    let mut article = clean_llm_output(&content);
+    if article.trim().is_empty() {
+        return Err(SomaError::Llm("解说文章为空".into()));
+    }
+
+    // 长度兜底：明显低于目标区间下限时补写一次（LLM 无视字数的常见问题）
+    if (article.chars().count() as f64) < char_lo as f64 * 0.8 {
+        log::warn!(
+            "解说文章仅 {} 字（目标 {}~{}），触发扩写补写",
+            article.chars().count(),
+            char_lo,
+            char_hi
+        );
+        let retry_user = format!(
+            "{}\n\n你上一次的输出只有 {} 字，低于要求的 {}~{} 字。请保留原有内容并按素材实际内容扩充到目标字数，直接输出完整正文：",
+            user_msg,
+            article.chars().count(),
+            char_lo,
+            char_hi
+        );
+        let body2 = serde_json::json!({
+            "model": model_name,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": retry_user}
+            ],
+            "temperature": 0.7,
+            "max_tokens": 4096,
+        });
+        if let Ok(result2) =
+            chat_with_retry(&*llm, &serde_json_to_tube_value(&body2), 2, "解说文章扩写").await
+        {
+            if let Ok(content2) = extract_content_from_response(&result2) {
+                let article2 = clean_llm_output(&content2);
+                if article2.chars().count() > article.chars().count() {
+                    article = article2;
+                }
+            }
+        }
+    }
+    Ok(article)
+}
+
+/// 把解说文章的句子组织成片段，并为每组分配画面内容最契合的视频区间
+///
+/// 输出的 [`ArticleSegment::sentence_ids`] 应不重不漏覆盖全部句子；
+/// 调用方负责校验覆盖完整性，失败时降级为 [`group_sentences_auto`] 自动分组。
+///
+/// - `provider`: LLM 提供商名称
+/// - `sentences`: 文章切句结果（带编号展示给 LLM）
+/// - `content_review`: 所有视频的内容审查文档（画面分析 + 原声转写，拼接文本）
+/// - `sources`: 源视频信息列表（名称、时长、简介、原声转写摘要）
+/// - `target_seconds`: 成片目标时长（秒），片段数量按它控制
+/// - `conf`: 全局配置
+pub async fn map_article_to_clips(
+    provider: &str,
+    sentences: &[String],
+    content_review: &str,
+    sources: &[(String, f64, Option<String>, Option<String>)],
+    target_seconds: u32,
+    conf: &AppConfig,
+) -> Result<Vec<ArticleSegment>, SomaError> {
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
+
+    let mut sentence_lines = String::new();
+    for (i, s) in sentences.iter().enumerate() {
+        sentence_lines.push_str(&format!("[{}] {}\n", i, s));
+    }
+    let mut source_lines = String::new();
+    for (i, (name, dur, desc, transcript)) in sources.iter().enumerate() {
+        let desc_str = desc
+            .as_deref()
+            .map(|d| format!("，简介：{}", d))
+            .unwrap_or_default();
+        let ts_str = transcript
+            .as_deref()
+            .map(|t| format!("，原声要点：{}", t))
+            .unwrap_or_default();
+        source_lines.push_str(&format!(
+            "- 素材{}「{}」：总时长 {:.1}s{}{}\n",
+            i, name, dur, desc_str, ts_str
+        ));
+    }
+
+    let suggested_segments = ((target_seconds as f64 / 8.0).ceil() as usize).clamp(3, 15);
+
+    let sys_msg = "你是一个专业的视频混剪导演。用户提供了一篇解说文章（已按句编号）和多段源视频的画面内容分析与原声转写，\
+        请把文章句子组织成若干片段，并为每个片段挑选画面与原声内容最契合的源视频。\n\
+        要求：\n\
+        1. sentence_ids 必须按文章顺序连续，各片段依次拼接后覆盖全文所有句子，不重不漏\n\
+        2. 每个片段选择画面与原声内容和该段文字最匹配的素材（source_index）；截取起点由系统按素材内均匀采样决定，你不需要输出 start\n\
+        3. 不要求每段素材都被使用，也允许同一素材多次使用，一切以内容契合度为准\n\
+        4. 只输出 JSON 数组，不要代码围栏和解释，格式：\n\
+        [{\"source_index\": 0, \"sentence_ids\": [0, 1]}]";
+
+    let sys_msg = format!("{}\n片段数量控制在 {} 个左右", sys_msg, suggested_segments);
+
+    let user_msg = format!(
+        "解说文章（按句编号）：\n{}\n可用画面素材（含原声转写摘要）：\n{}\n画面与原声分析文档：\n{}",
+        sentence_lines, source_lines, content_review
+    );
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg}
+        ],
+        "temperature": 0.3,
+        "max_tokens": 4096,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = chat_with_retry(&*llm, &body_value, 3, "文章分段匹配").await?;
+
+    let content = extract_content_from_response(&result)?;
+    let content = clean_llm_output(&content);
+    let stripped = strip_code_fence(&content);
+
+    let segments: Vec<ArticleSegment> =
+        if let Ok(items) = serde_json::from_str::<Vec<ArticleSegment>>(&stripped) {
+            items
+        } else if let Ok(re) = regex::Regex::new(r"(?s)\[.*\]") {
+            let re_match = re.find(&stripped).ok_or_else(|| {
+                SomaError::Llm(format!(
+                    "文章分段 JSON 解析失败: {}",
+                    content.chars().take(200).collect::<String>()
+                ))
+            })?;
+            serde_json::from_str::<Vec<ArticleSegment>>(re_match.as_str())
+                .map_err(|e| SomaError::Llm(format!("文章分段 JSON 解析失败: {}", e)))?
+        } else {
+            return Err(SomaError::Llm(format!(
+                "文章分段 JSON 解析失败: {}",
+                content.chars().take(200).collect::<String>()
+            )));
+        };
+
+    if segments.is_empty() {
+        return Err(SomaError::Llm("文章分段结果为空".into()));
+    }
+
+    Ok(segments)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_sentences_keeps_punctuation_and_order() {
+        let s = split_article_sentences("今天天气真好。我们出去玩吧！怎么样？");
+        assert_eq!(s, vec!["今天天气真好。", "我们出去玩吧！", "怎么样？"]);
+    }
+
+    #[test]
+    fn split_sentences_handles_tail_without_punctuation() {
+        let s = split_article_sentences("第一句。还有一句没结尾");
+        assert_eq!(s, vec!["第一句。", "还有一句没结尾"]);
+    }
+
+    #[test]
+    fn group_sentences_auto_covers_all_indices() {
+        let sentences: Vec<String> = (0..10)
+            .map(|i| format!("这是第{}句话，稍微长一点。", i))
+            .collect();
+        let groups = group_sentences_auto(&sentences);
+        let flat: Vec<usize> = groups.iter().flat_map(|g| g.iter().copied()).collect();
+        assert_eq!(flat, (0..10).collect::<Vec<usize>>());
+        assert!(groups.len() >= 2);
+    }
+}
+
+#[cfg(test)]
+mod model_role_tests {
+    use super::*;
+    use soma_core::config::AppConfig;
+
+    /// 空 [models] 段：回退 [app] 全局 provider 链
+    #[test]
+    fn resolve_text_falls_back_to_global() {
+        let mut conf = AppConfig::default();
+        conf.app.llm_provider = Some("deepseek".into());
+        let ep = resolve_text_model(None, &conf);
+        assert_eq!(ep.provider, "deepseek");
+        assert_eq!(ep.model, "deepseek-chat");
+    }
+
+    /// [models.text].provider 覆盖：切换 provider 并取其默认模型
+    #[test]
+    fn resolve_text_role_provider_overrides() {
+        let mut conf = AppConfig::default();
+        conf.models.text.provider = Some("openai".into());
+        let ep = resolve_text_model(None, &conf);
+        assert_eq!(ep.provider, "openai");
+        assert_eq!(ep.model, "gpt-4o-mini");
+    }
+
+    /// [models.text].model 覆盖：仅换模型，provider 继承全局
+    #[test]
+    fn resolve_text_role_model_overrides() {
+        let mut conf = AppConfig::default();
+        conf.app.llm_provider = Some("deepseek".into());
+        conf.models.text.model = Some("deepseek-reasoner".into());
+        let ep = resolve_text_model(None, &conf);
+        assert_eq!(ep.provider, "deepseek");
+        assert_eq!(ep.model, "deepseek-reasoner");
+    }
+
+    /// 显式 provider 提示（工具箱裸调用）：hint 优先于角色配置
+    #[test]
+    fn resolve_text_hint_wins_over_role() {
+        let mut conf = AppConfig::default();
+        conf.models.text.provider = Some("openai".into());
+        let ep = resolve_text_model(Some("deepseek"), &conf);
+        assert_eq!(ep.provider, "deepseek");
+        assert_eq!(ep.model, "deepseek-chat");
+    }
+
+    /// 视觉端点：[models.vision].model 覆盖 + key 继承文本模型
+    #[test]
+    fn resolve_vision_overrides_model_and_inherits_key() {
+        let mut conf = AppConfig::default();
+        conf.models.text.provider = Some("openai".into());
+        conf.models.text.api_key = Some("sk-text".into());
+        conf.models.vision.model = Some("glm-4v-flash".into());
+        let ep = resolve_vision_model(&conf);
+        assert_eq!(ep.provider, "openai");
+        assert_eq!(ep.model, "glm-4v-flash");
+        assert_eq!(ep.api_key, "sk-text");
+    }
+
+    /// 视觉端点：独立 provider 时以其默认配置为基线
+    #[test]
+    fn resolve_vision_independent_provider() {
+        let mut conf = AppConfig::default();
+        conf.app.llm_provider = Some("deepseek".into());
+        conf.models.vision.provider = Some("openai".into());
+        let ep = resolve_vision_model(&conf);
+        assert_eq!(ep.provider, "openai");
+        assert_eq!(ep.model, "gpt-4o-mini");
+    }
+
+    /// 视觉端点：切换 provider 后凭据/端点取新 provider 的标准配置，
+    /// 不能沿用文本 provider 的 key（带错 key 调新 provider 必然鉴权失败）
+    #[test]
+    fn resolve_vision_provider_switch_takes_own_credentials() {
+        let mut conf = AppConfig::default();
+        conf.app.llm_provider = Some("deepseek".into());
+        conf.app.deepseek_api_key = Some("sk-deepseek".into());
+        conf.models.text.base_url = Some("http://text-gw/v1".into());
+        conf.app.openai_api_key = Some("sk-openai".into());
+        conf.app.openai_base_url = Some("http://vision-gw/v1".into());
+        conf.models.vision.provider = Some("openai".into());
+        let ep = resolve_vision_model(&conf);
+        assert_eq!(ep.provider, "openai");
+        assert_eq!(ep.api_key, "sk-openai");
+        assert_eq!(ep.base_url.as_deref(), Some("http://vision-gw/v1"));
     }
 }

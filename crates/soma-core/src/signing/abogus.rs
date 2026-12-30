@@ -2,6 +2,10 @@
 //!
 //! 生成抖音 Web API 的 a_bogus 签名参数。
 //! 基于 SM3 哈希 + RC4 加密 + UA/时间戳/参数序列化。
+//!
+//! 注：SM3 为标准实现（GB/T 32905-2016），但整体构造为简化版，
+//! 与社区参考实现（如 f2 / douyin_abogus_python：双哈希 + 自定义 Base64 表 + 浏览器指纹）
+//! 并不一致，能否通过抖音线上风控未经验证。
 
 use super::rc4::rc4;
 use super::sm3::sm3_hex;

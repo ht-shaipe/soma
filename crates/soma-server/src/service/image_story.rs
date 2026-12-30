@@ -68,7 +68,7 @@ pub fn run_task(task_id: &str, params: &ImageStoryParams) -> Result<(), SomaErro
         .to_string_lossy()
         .to_string();
 
-    merge_videos(&video_paths, &output_path, params)?;
+    merge_videos(&video_paths, &output_path, params, &conf.app)?;
 
     state::update_image_story_task_data(
         task_id,
@@ -148,6 +148,7 @@ fn merge_videos(
     video_paths: &[String],
     output_path: &str,
     _params: &ImageStoryParams,
+    conf: &soma_core::config::AppConfig,
 ) -> Result<(), SomaError> {
     if video_paths.is_empty() {
         return Err(SomaError::VideoGen("没有视频片段可合并".into()));
@@ -158,7 +159,9 @@ fn merge_videos(
         return Ok(());
     }
 
-    let ffmpeg = soma_video::Ffmpeg::new(output_path, 2, "libx264");
+    // 修复：第一个参数是 ffmpeg 可执行文件路径（此前误传 output_path，导致合并必然 spawn 失败）
+    let ffmpeg = soma_video::Ffmpeg::new(&conf.get_ffmpeg_binary(), 2, "libx264")
+        .with_quality(Some(conf.get_video_crf()), Some(conf.get_video_preset()));
     ffmpeg.concat_clips(video_paths, output_path)?;
 
     Ok(())

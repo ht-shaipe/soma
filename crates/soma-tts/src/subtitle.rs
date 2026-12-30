@@ -194,7 +194,7 @@ pub fn generate_whisper_subtitle(
     subtitle_file: &str,
     model_size: &str,
     device: &str,
-    compute_type: &str,
+    _compute_type: &str,
 ) -> Result<(), SomaError> {
     let model = if model_size.is_empty() {
         "base"
@@ -202,11 +202,8 @@ pub fn generate_whisper_subtitle(
         model_size
     };
     let dev = if device.is_empty() { "cpu" } else { device };
-    let ct = if compute_type.is_empty() {
-        "int8"
-    } else {
-        compute_type
-    };
+    // 注意：openai-whisper CLI 不支持 --compute_type（那是 faster-whisper 体系的参数），
+    // 传入必然报 "unrecognized arguments"，此处只传 CLI 合法参数
     let status = std::process::Command::new("whisper")
         .args([
             audio_file,
@@ -214,8 +211,6 @@ pub fn generate_whisper_subtitle(
             model,
             "--device",
             dev,
-            "--compute_type",
-            ct,
             "--output_format",
             "srt",
             "--output_dir",
@@ -232,4 +227,150 @@ pub fn generate_whisper_subtitle(
         return Err(SomaError::Tts("whisper subtitle generation failed".into()));
     }
     Ok(())
+}
+
+// ===== 原声转写（视频混剪内容感知用）=====
+
+/// whisper 转写出的单个片段（时间轴为秒）
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TranscriptSegment {
+    /// 开始时间（秒）
+    pub start: f64,
+    /// 结束时间（秒）
+    pub end: f64,
+    /// 转写文本
+    pub text: String,
+}
+
+/// 检测系统是否安装了 whisper CLI
+pub fn whisper_available() -> bool {
+    std::process::Command::new("whisper")
+        .arg("--help")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+/// 用 whisper CLI 转写音频，返回带时间轴的文本片段
+///
+/// 使用 `--output_format json`（含逐段 start/end/text），输出到临时目录后解析。
+/// - `audio_path` - 输入音频（建议先抽为 16k 单声道 wav）
+/// - `model_size` - 模型规格（tiny/base/small/medium/large，空取 base）
+pub fn transcribe_audio(
+    audio_path: &str,
+    model_size: &str,
+) -> Result<Vec<TranscriptSegment>, SomaError> {
+    if !whisper_available() {
+        return Err(SomaError::Tts(
+            "whisper CLI 未安装（pip install openai-whisper）".into(),
+        ));
+    }
+    let model = if model_size.is_empty() {
+        "base"
+    } else {
+        model_size
+    };
+
+    let out_dir =
+        std::env::temp_dir().join(format!("soma_whisper_{}", soma_core::utils::get_uuid()));
+    std::fs::create_dir_all(&out_dir).map_err(SomaError::Io)?;
+
+    // 输出重定向到文件而非管道：轮询等待期间不读管道，避免子进程写满缓冲区死锁
+    let stdout_log = out_dir.join("stdout.log");
+    let stderr_log = out_dir.join("stderr.log");
+    let mut child = std::process::Command::new("whisper")
+        .args([
+            audio_path,
+            "--model",
+            model,
+            "--output_format",
+            "json",
+            "--output_dir",
+            out_dir.to_string_lossy().as_ref(),
+        ])
+        .stdout(std::fs::File::create(&stdout_log).map_err(SomaError::Io)?)
+        .stderr(std::fs::File::create(&stderr_log).map_err(SomaError::Io)?)
+        .spawn()
+        .map_err(|e| SomaError::Ffmpeg(format!("whisper command failed: {}", e)))?;
+
+    // 带超时等待：whisper 首次运行要下载模型、长音频转写耗时不可控，
+    // 挂死会永久占用任务并发槽位，超时必须 kill
+    const WHISPER_TIMEOUT_SECS: u64 = 1800;
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Ok(st),
+            Ok(None) => {
+                if started.elapsed().as_secs() > WHISPER_TIMEOUT_SECS {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(SomaError::Tts(format!(
+                        "whisper 转写超时（超过 {} 秒），已终止",
+                        WHISPER_TIMEOUT_SECS
+                    )));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            Err(e) => break Err(SomaError::Ffmpeg(format!("whisper wait failed: {}", e))),
+        }
+    };
+
+    let result_status = match status {
+        Ok(st) => st,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&out_dir);
+            return Err(e);
+        }
+    };
+
+    if !result_status.success() {
+        let _ = std::fs::remove_dir_all(&out_dir);
+        let stderr = std::fs::read_to_string(&stderr_log).unwrap_or_default();
+        return Err(SomaError::Tts(format!(
+            "whisper 转写失败: {}",
+            stderr.chars().take(300).collect::<String>()
+        )));
+    }
+
+    // whisper 输出 JSON 到 <out_dir>/<音频基名>.json
+    let stem = std::path::Path::new(audio_path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("audio");
+    let json_path = out_dir.join(format!("{}.json", stem));
+    let content = std::fs::read_to_string(&json_path).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&out_dir);
+        SomaError::Tts(format!("读取 whisper 转写结果失败: {}", e))
+    })?;
+
+    #[derive(serde::Deserialize)]
+    struct WhisperJson {
+        #[serde(default)]
+        segments: Vec<WhisperSeg>,
+    }
+    #[derive(serde::Deserialize)]
+    struct WhisperSeg {
+        start: f64,
+        end: f64,
+        text: String,
+    }
+
+    let parsed: WhisperJson = serde_json::from_str(&content).map_err(|e| {
+        let _ = std::fs::remove_dir_all(&out_dir);
+        SomaError::Tts(format!("解析 whisper JSON 失败: {}", e))
+    })?;
+
+    let segments = parsed
+        .segments
+        .into_iter()
+        .map(|s| TranscriptSegment {
+            start: s.start,
+            end: s.end,
+            text: s.text.trim().to_string(),
+        })
+        .filter(|s| !s.text.is_empty())
+        .collect();
+
+    let _ = std::fs::remove_dir_all(&out_dir);
+    Ok(segments)
 }

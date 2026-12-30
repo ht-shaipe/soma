@@ -28,3 +28,5 @@ pub mod registry;
 pub mod segment_dh_video;
 /// 跨平台发布服务 - Upload-Post API
 pub mod upload;
+
+pub mod video_mix;

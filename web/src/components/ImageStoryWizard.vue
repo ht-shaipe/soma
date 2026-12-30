@@ -205,6 +205,7 @@
       <div class="progress-content">
         <el-progress :percentage="progress" :status="progressStatus" />
         <div class="progress-text">{{ progressText }}</div>
+        <div v-if="progressStageText" class="progress-stage">{{ progressStageText }}</div>
       </div>
       <template #footer>
         <el-button @click="progressVisible = false">关闭</el-button>
@@ -237,7 +238,43 @@ const generating = ref(false)
 const progressVisible = ref(false)
 const progress = ref(0)
 const progressText = ref('')
+const progressStageText = ref('')
 const progressStatus = ref<'success' | 'exception' | ''>('')
+
+// 上传占 0~30%，任务创建到 40%，生成阶段（后端 progress）映射到 40~100%
+const UPLOAD_STAGE_MAX = 30
+const GENERATE_STAGE_BASE = 40
+
+// 后端 progress 阶段取值：10→79（逐场景）/ 80（合并）/ 100（完成）
+function storyStageName(p: number): string {
+  if (p < 10) return '任务初始化'
+  if (p < 80) return '逐场景生成视频片段'
+  if (p < 100) return '合并场景片段'
+  return '合成完成'
+}
+
+function clampPercent(v: number): number {
+  if (Number.isNaN(v)) return 0
+  return Math.min(100, Math.max(0, Math.round(v)))
+}
+
+/** 统一写进度：进度条与主文案共用同一个总进度口径，阶段细节放副行 */
+function applyProgress(overall: number, text: string, stageText = '') {
+  progress.value = Math.max(progress.value, Math.min(99, clampPercent(overall)))
+  progressText.value = text
+  progressStageText.value = stageText
+}
+
+// 后端逐场景进度公式：progress = index * 80 / total + 10（每场景开始前写入）
+// 已知场景总数，可反推当前正在生成第几个场景
+function storyStageLabel(p: number): string {
+  const total = imageList.value.length
+  if (p >= 10 && p < 80 && total > 0) {
+    const idx = Math.min(total, Math.floor(((p - 10) * total) / 80) + 1)
+    return `生成场景 ${idx}/${total} 的视频片段`
+  }
+  return storyStageName(p)
+}
 
 function handleImageUpload(uploadFile: UploadFile) {
   if (imageList.value.length >= 20) {
@@ -325,6 +362,7 @@ async function generateVideo() {
   progressVisible.value = true
   progress.value = 0
   progressText.value = '准备生成...'
+  progressStageText.value = ''
   progressStatus.value = ''
   
   try {
@@ -333,8 +371,11 @@ async function generateVideo() {
     
     for (let i = 0; i < imageList.value.length; i++) {
       const image = imageList.value[i]
-      progress.value = Math.round((i / imageList.value.length) * 30)
-      progressText.value = `上传图片 ${i + 1}/${imageList.value.length}...`
+      applyProgress(
+        (i / imageList.value.length) * UPLOAD_STAGE_MAX,
+        `上传图片 ${i + 1}/${imageList.value.length}...`,
+        `上传阶段 ${i + 1}/${imageList.value.length}`,
+      )
       
       // 上传图片
       const formData = new FormData()
@@ -351,8 +392,7 @@ async function generateVideo() {
       })
     }
     
-    progress.value = 30
-    progressText.value = '创建视频生成任务...'
+    applyProgress(UPLOAD_STAGE_MAX, '创建视频生成任务...', '图片已全部上传')
     
     // 创建图片故事任务
     const taskResult = await api.post('/image_story/create', {
@@ -363,8 +403,7 @@ async function generateVideo() {
       ai_provider: aiProvider.value,
     }).then(extractData<{ taskId: string }>)
     
-    progress.value = 40
-    progressText.value = '任务已创建，开始生成视频...'
+    applyProgress(GENERATE_STAGE_BASE, '任务已创建，开始生成视频...', '生成阶段已开始')
     
     // 轮询任务状态
     await pollTaskStatus(taskResult.taskId)
@@ -372,6 +411,7 @@ async function generateVideo() {
   } catch (e) {
     progressStatus.value = 'exception'
     progressText.value = `生成失败: ${(e as Error).message || String(e)}`
+    progressStageText.value = ''
     ElMessage.error(`生成失败: ${(e as Error).message || String(e)}`)
   } finally {
     generating.value = false
@@ -381,23 +421,33 @@ async function generateVideo() {
 async function pollTaskStatus(taskId: string) {
   const maxAttempts = 60 // 最多轮询5分钟
   let attempts = 0
+  const startedAt = Date.now()
   
   while (attempts < maxAttempts) {
     try {
       const task = await api.post('/image_story/get', { taskId }).then(extractData<any>)
       
-      progress.value = 40 + Math.round((task.progress / 100) * 60)
-      progressText.value = `生成进度: ${task.progress}%`
+      // 后端 progress 是“生成阶段内部进度”，需换算成全程总进度后再展示
+      const stageProgress = clampPercent(Number(task.progress) || 0)
+      const overall = GENERATE_STAGE_BASE + (stageProgress / 100) * (100 - GENERATE_STAGE_BASE)
+      const elapsed = Math.round((Date.now() - startedAt) / 1000)
+      applyProgress(
+        overall,
+        `${storyStageLabel(stageProgress)}（总进度 ${Math.round(overall)}%）`,
+        `生成阶段 ${stageProgress}% · 已耗时 ${elapsed}s`,
+      )
       
       if (task.state === 1) { // Completed
         progress.value = 100
         progressStatus.value = 'success'
         progressText.value = '视频生成完成！'
+        progressStageText.value = ''
         ElMessage.success('视频生成完成！')
         break
       } else if (task.state === -1) { // Failed
         progressStatus.value = 'exception'
         progressText.value = `生成失败: ${task.errorMessage || '未知错误'}`
+        progressStageText.value = ''
         ElMessage.error(`生成失败: ${task.errorMessage || '未知错误'}`)
         break
       }
@@ -415,6 +465,7 @@ async function pollTaskStatus(taskId: string) {
   if (attempts >= maxAttempts) {
     progressStatus.value = 'exception'
     progressText.value = '轮询超时，请稍后查看任务列表'
+    progressStageText.value = ''
     ElMessage.warning('轮询超时，请稍后查看任务列表')
   }
 }
@@ -635,5 +686,11 @@ async function pollTaskStatus(taskId: string) {
 .progress-text {
   margin-top: 16px;
   color: var(--el-text-color-secondary);
+}
+
+.progress-stage {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--el-text-color-placeholder);
 }
 </style>

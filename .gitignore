@@ -55,5 +55,6 @@ conf/config.local.toml
 *.temp
 .cache/
 .venv-live2d
+.zcode
 
 *.lock

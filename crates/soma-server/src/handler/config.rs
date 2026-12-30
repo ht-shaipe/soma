@@ -23,7 +23,7 @@ async fn get_config(_param: &RequestParameter) -> Result<Value> {
     Ok(value!({
         "app": {
             "name": app.name.as_deref().unwrap_or("Soma"),
-            "version": "0.1.0",
+            "version": env!("CARGO_PKG_VERSION"),
             "host": app.host.as_deref().unwrap_or("0.0.0.0"),
             "port": app.port.unwrap_or(8090) as u32,
             "storage_path": app.storage_path.as_deref().unwrap_or("./storage"),
@@ -31,12 +31,14 @@ async fn get_config(_param: &RequestParameter) -> Result<Value> {
             "max_queued_tasks": app.max_queued_tasks.unwrap_or(100),
             "video_source": app.video_source.as_deref().unwrap_or("pexels"),
             "video_codec": app.video_codec.as_deref().unwrap_or("libx264"),
+            "video_crf": conf.app.get_video_crf(),
+            "video_preset": conf.app.get_video_preset(),
             "material_directory": app.material_directory.as_deref().unwrap_or(""),
             "edge_tts_timeout": app.edge_tts_timeout.unwrap_or(0.0),
             "endpoint": app.endpoint.as_deref().unwrap_or(""),
             "ffmpeg_path": app.ffmpeg_path.as_deref().unwrap_or("ffmpeg"),
             "imagemagick_path": app.imagemagick_path.as_deref().unwrap_or(""),
-            "subtitle_provider": app.subtitle_provider.as_deref().unwrap_or("edge"),
+            "subtitle_provider": app.subtitle_provider.as_deref().unwrap_or("edge-tts"),
             "narration_emotion_tags": app.narration_emotion_tags.unwrap_or(false),
             "enable_redis": app.enable_redis.unwrap_or(false),
             "redis_host": app.redis_host.as_deref().unwrap_or("127.0.0.1"),
@@ -52,6 +54,25 @@ async fn get_config(_param: &RequestParameter) -> Result<Value> {
             "api_version": app.azure_api_version.as_deref().unwrap_or(""),
             "secret_key": app.wenxin_secret_key.as_deref().unwrap_or(""),
             "account_id": app.cloudflare_account_id.as_deref().unwrap_or(""),
+        },
+        "models": {
+            "text": {
+                "provider": conf.app.models.text.provider.as_deref().unwrap_or(""),
+                "api_key": conf.app.models.text.api_key.as_deref().unwrap_or(""),
+                "base_url": conf.app.models.text.base_url.as_deref().unwrap_or(""),
+                "model": conf.app.models.text.model.as_deref().unwrap_or(""),
+            },
+            "vision": {
+                "provider": conf.app.models.vision.provider.as_deref().unwrap_or(""),
+                "api_key": conf.app.models.vision.api_key.as_deref().unwrap_or(""),
+                "base_url": conf.app.models.vision.base_url.as_deref().unwrap_or(""),
+                "model": conf.app.models.vision.model.as_deref().unwrap_or(""),
+            },
+            "tts": {
+                "provider": conf.app.models.tts.provider.as_deref().unwrap_or(""),
+                "voice": conf.app.models.tts.voice.as_deref().unwrap_or(""),
+                "rate": conf.app.models.tts.rate.unwrap_or(0.0),
+            },
         },
         "tts": {
             "provider": app.subtitle_provider.as_deref().unwrap_or("edge-tts"),
@@ -90,7 +111,6 @@ async fn get_config(_param: &RequestParameter) -> Result<Value> {
         },
         "ffmpeg": {
             "path": app.ffmpeg_path.as_deref().unwrap_or("ffmpeg"),
-            "threads": conf.app.app.concurrent_tasks.unwrap_or(4) as u32,
         },
         "whisper": {
             "provider": "local",
@@ -134,8 +154,12 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         if let Some(sp) = v.get("storage_path").and_then(|s| s.as_str()) {
             app.storage_path = Some(sp.to_string());
         }
-        if let Some(ct) = v.get("concurrent_tasks").and_then(|c| c.as_u64()) {
-            app.concurrent_tasks = Some(ct as usize);
+        // 前端字段名沿用 concurrent_tasks，落库到 max_concurrent_tasks（旧字段 concurrent_tasks 已废弃，不再写回）
+        if let Some(ct) = v
+            .get("concurrent_tasks")
+            .or_else(|| v.get("max_concurrent_tasks"))
+            .and_then(|c| c.as_u64())
+        {
             app.max_concurrent_tasks = Some(ct as usize);
         }
         if let Some(mq) = v.get("max_queued_tasks").and_then(|c| c.as_u64()) {
@@ -146,6 +170,12 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         }
         if let Some(vc) = v.get("video_codec").and_then(|s| s.as_str()) {
             app.video_codec = Some(vc.to_string());
+        }
+        if let Some(crf) = v.get("video_crf").and_then(|c| c.as_u64()) {
+            app.video_crf = Some(crf as u32);
+        }
+        if let Some(preset) = v.get("video_preset").and_then(|p| p.as_str()) {
+            app.video_preset = Some(preset.to_string());
         }
         if let Some(md) = v.get("material_directory").and_then(|s| s.as_str()) {
             app.material_directory = Some(md.to_string());
@@ -217,6 +247,42 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         }
     }
 
+    if let Some(v) = param.value.get("models") {
+        let models = &mut conf.app.models;
+        // 逐字段写回：仅覆盖请求中出现的键，未出现的键保持原值（避免整体覆盖丢字段）
+        let set_role = |role: &mut soma_core::config::ModelRoleConfig, v: &tube::Value| {
+            if let Some(p) = v.get("provider").and_then(|x| x.as_str()) {
+                role.provider = Some(p.to_string());
+            }
+            if let Some(k) = v.get("api_key").and_then(|x| x.as_str()) {
+                role.api_key = Some(k.to_string());
+            }
+            if let Some(b) = v.get("base_url").and_then(|x| x.as_str()) {
+                role.base_url = Some(b.to_string());
+            }
+            if let Some(m) = v.get("model").and_then(|x| x.as_str()) {
+                role.model = Some(m.to_string());
+            }
+        };
+        if let Some(text) = v.get("text") {
+            set_role(&mut models.text, text);
+        }
+        if let Some(vision) = v.get("vision") {
+            set_role(&mut models.vision, vision);
+        }
+        if let Some(tts) = v.get("tts") {
+            if let Some(p) = tts.get("provider").and_then(|x| x.as_str()) {
+                models.tts.provider = Some(p.to_string());
+            }
+            if let Some(voice) = tts.get("voice").and_then(|x| x.as_str()) {
+                models.tts.voice = Some(voice.to_string());
+            }
+            if let Some(rate) = tts.get("rate").and_then(|x| x.as_f64()) {
+                models.tts.rate = Some(rate as f32);
+            }
+        }
+    }
+
     if let Some(v) = param.value.get("tts") {
         let app = &mut conf.app.app;
         if let Some(provider) = v.get("provider").and_then(|p| p.as_str()) {
@@ -274,14 +340,16 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
 
     if let Some(v) = param.value.get("stock") {
         let app = &mut conf.app.app;
+        // 素材源 Key 是多 Key 轮换数组，UI 仅展示/编辑第一个：
+        // 只替换首键、保留尾部其余键，避免每次保存把轮换 Key 清成单键
         if let Some(key) = v.get("pexels_api_key").and_then(|k| k.as_str()) {
-            app.pexels_api_keys = Some(vec![key.to_string()]);
+            app.pexels_api_keys = update_first_key(&app.pexels_api_keys, &key);
         }
         if let Some(key) = v.get("pixabay_api_key").and_then(|k| k.as_str()) {
-            app.pixabay_api_keys = Some(vec![key.to_string()]);
+            app.pixabay_api_keys = update_first_key(&app.pixabay_api_keys, &key);
         }
         if let Some(key) = v.get("coverr_api_key").and_then(|k| k.as_str()) {
-            app.coverr_api_keys = Some(vec![key.to_string()]);
+            app.coverr_api_keys = update_first_key(&app.coverr_api_keys, &key);
         }
     }
 
@@ -318,9 +386,8 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         if let Some(path) = v.get("path").and_then(|p| p.as_str()) {
             app.ffmpeg_path = Some(path.to_string());
         }
-        if let Some(threads) = v.get("threads").and_then(|t| t.as_u64()) {
-            app.concurrent_tasks = Some(threads as usize);
-        }
+        // 注意：编码线程数来自任务参数 VideoParams::get_n_threads（默认 2），
+        // 与全局配置无关，此处不接收 threads 字段（旧旋钮已移除）
     }
 
     if let Some(v) = param.value.get("whisper") {
@@ -389,6 +456,19 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         })),
         Err(e) => Err(error!("配置保存失败: {}", e)),
     }
+}
+
+/// 更新多 Key 轮换数组的第一个键，保留尾部其余键
+///
+/// UI 仅展示/编辑第一个 Key，直接整体覆盖会把 TOML 里手动维护的轮换 Key 清掉
+fn update_first_key(existing: &Option<Vec<String>>, key: &str) -> Option<Vec<String>> {
+    let mut keys = existing.clone().unwrap_or_default();
+    if keys.is_empty() {
+        keys.push(key.to_string());
+    } else {
+        keys[0] = key.to_string();
+    }
+    Some(keys)
 }
 
 fn get_current_model(app: &soma_core::config::AppSection) -> String {

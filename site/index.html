@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Soma - AI 驱动的短视频自动生成工具。输入主题，自动完成脚本撰写、配音、素材采集、字幕合成与视频拼接，一键生成成品视频。">
   <title>Soma · AI 短视频自动生成工具</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
+<div class="scroll-progress" id="scrollProgress"></div>
 
 <!-- ========== Nav ========== -->
 <nav id="nav">
@@ -17,12 +18,12 @@
       <span class="logo-text">Soma</span>
     </a>
     <div class="nav-links">
-      <a href="#features">功能</a>
-      <a href="#pipeline">流水线</a>
-      <a href="#feature-points">功能点</a>
-      <a href="#tech">技术栈</a>
-      <a href="#digital-human">数字人</a>
-      <a href="#start">快速上手</a>
+      <a href="#features" data-target="features">功能</a>
+      <a href="#pipeline" data-target="pipeline">流水线</a>
+      <a href="#feature-points" data-target="feature-points">功能点</a>
+      <a href="#tech" data-target="tech">技术栈</a>
+      <a href="#digital-human" data-target="digital-human">数字人</a>
+      <a href="#start" data-target="start">快速上手</a>
     </div>
     <a href="#start" class="btn btn-primary btn-sm nav-cta">开始使用</a>
     <button class="nav-burger" id="burger" aria-label="菜单">
@@ -34,7 +35,12 @@
 <!-- ========== Hero ========== -->
 <section id="hero" class="hero">
   <canvas id="particles" class="particles"></canvas>
-  <div class="hero-glow"></div>
+  <div class="hero-grid"></div>
+  <div class="hero-orb hero-orb-1"></div>
+  <div class="hero-orb hero-orb-2"></div>
+  <div class="hero-orb hero-orb-3"></div>
+  <div class="hero-glow hero-glow-1"></div>
+  <div class="hero-glow hero-glow-2"></div>
   <div class="hero-content">
     <div class="hero-badge">
       <span class="pulse-dot"></span>
@@ -46,7 +52,7 @@
     </h1>
     <p class="hero-sub">
       AI 驱动的短视频自动生成工具 —— 自动完成脚本撰写、配音、素材采集、<br class="hide-mobile">
-      字幕合成与视频拼接。同时支持数字人口播视频与 24 个独立功能点。
+      字幕合成与视频拼接。同时支持数字人口播视频与 25 个独立功能点。
     </p>
     <div class="hero-cta">
       <a href="#start" class="btn btn-primary btn-lg">
@@ -68,38 +74,6 @@ make install <span class="c-gray">&amp;&amp;</span> make dev
 
 <span class="c-cyan">[INFO]</span> Soma server starting at 0.0.0.0:8090
 <span class="c-cyan">[INFO]</span> Frontend running at http://localhost:5273</code></pre>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ========== Stats ========== -->
-<section class="stats">
-  <div class="container">
-    <div class="stats-grid">
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="33000" data-suffix="+">0</div>
-        <div class="stat-label">行 Rust 代码</div>
-      </div>
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="24" data-suffix="">0</div>
-        <div class="stat-label">内置功能点</div>
-      </div>
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="11" data-suffix="">0</div>
-        <div class="stat-label">种 TTS 引擎</div>
-      </div>
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="5" data-suffix="">0</div>
-        <div class="stat-label">种数字人引擎</div>
-      </div>
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="25" data-suffix="+">0</div>
-        <div class="stat-label">LLM 提供商</div>
-      </div>
-      <div class="stat-card reveal">
-        <div class="stat-num" data-target="72" data-suffix="">0</div>
-        <div class="stat-label">个测试用例</div>
       </div>
     </div>
   </div>
@@ -145,7 +119,7 @@ make install <span class="c-gray">&amp;&amp;</span> make dev
           </svg>
         </div>
         <h3>工具箱</h3>
-        <p class="feature-summary">24 个功能点 + 7 个精选工具，即开即用</p>
+        <p class="feature-summary">25 个功能点 + 7 个精选工具，即开即用</p>
         <ul class="feature-list">
           <li><strong>功能点</strong>：流水线各步拆分为独立调用，JSON Schema 驱动动态表单</li>
           <li><strong>视频下载</strong>：yt-dlp，支持 1000+ 站点</li>
@@ -272,7 +246,7 @@ make install <span class="c-gray">&amp;&amp;</span> make dev
   <div class="container">
     <div class="section-header reveal">
       <span class="section-tag">功能点</span>
-      <h2 class="section-title">24 个内置功能点</h2>
+      <h2 class="section-title">25 个内置功能点</h2>
       <p class="section-desc">流水线各步全部拆分为可独立调用的功能点，JSON Schema 驱动动态表单，产物按 run_id 归档</p>
     </div>
 
@@ -394,7 +368,7 @@ make install <span class="c-gray">&amp;&amp;</span> make dev
         <h4>Workspace 结构</h4>
         <div class="crate-list">
           <div class="crate-item"><span class="crate-name">soma-core</span><span class="crate-desc">配置 · 模型 · 签名 · 通知 · 字幕</span><span class="crate-loc">5,215 行</span></div>
-          <div class="crate-item"><span class="crate-name">soma-feature</span><span class="crate-desc">Feature trait · 注册表 · 24 功能点</span><span class="crate-loc">4,416 行</span></div>
+          <div class="crate-item"><span class="crate-name">soma-feature</span><span class="crate-desc">Feature trait · 注册表 · 25 功能点</span><span class="crate-loc">4,416 行</span></div>
           <div class="crate-item"><span class="crate-name">soma-tts</span><span class="crate-desc">11 种 TTS 引擎 · 声音克隆</span><span class="crate-loc">3,863 行</span></div>
           <div class="crate-item"><span class="crate-name">soma-stock</span><span class="crate-desc">素材 · AI 视频 · 数字人 · 下载</span><span class="crate-loc">5,104 行</span></div>
           <div class="crate-item"><span class="crate-name">soma-video</span><span class="crate-desc">FFmpeg · 水印 · 剪映 · 转场</span><span class="crate-loc">2,684 行</span></div>
@@ -553,11 +527,15 @@ make install-tauri && make dev-tauri  <span class="c-gray"># 桌面</span></pre>
     </div>
     <div class="footer-bottom">
       <span>MIT License · v0.1.2 · Rust + Vue 3 + Tauri v2</span>
-      <span class="footer-meta">33,000+ 行代码 · 24 功能点 · 11 TTS 引擎 · 5 数字人引擎</span>
+      <span class="footer-meta">33,000+ 行代码 · 25 功能点 · 11 TTS 引擎 · 5 数字人引擎</span>
     </div>
   </div>
 </footer>
 
 <script src="script.js"></script>
+
+<button class="back-top" id="backTop" aria-label="返回顶部">
+  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="18 15 12 9 6 15"/></svg>
+</button>
 </body>
 </html>

@@ -12,7 +12,11 @@
     "imageStory": "Image Story",
     "groupCreate": "Create",
     "groupManage": "Manage",
+<<<<<<< HEAD
+    "videoMix": "Video Mix"
+=======
     "adWork": "Ad Factory"
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   },
   "script": {
     "title": "Script Settings",
@@ -69,6 +73,8 @@
     "matchMaterialsToScript": "Match Materials to Script Order",
     "videoEncoder": "Video Encoder",
     "libx264": "libx264 (CPU)",
+    "libx265": "libx265 (CPU·High Compression)",
+    "transitionDuration": "Transition Duration (sec)",
     "nvenc": "NVIDIA NVENC",
     "amf": "AMD AMF",
     "qsv": "Intel QSV",
@@ -218,6 +224,12 @@
     "stopConfirm": "Are you sure you want to force stop this task? You can click 'Continue Edit' to retry after stopping.",
     "playVideo": "Play Video",
     "downloadVideo": "Download Video",
+    "audioPreview": "Narration Audio",
+    "videoPreview": "Video Preview",
+    "subtitleFile": "Subtitle File",
+    "noMedia": "No audio or video to preview for this task",
+    "mediaLoadFailed": "Failed to load media",
+    "mediaRuntimeUnavailable": "Desktop storage path unavailable, local audio/video cannot be played. Please rebuild and restart the desktop app (make dev-tauri)",
     "statusPending": "Pending",
     "statusDraft": "Draft",
     "statusQueued": "Queued",
@@ -238,28 +250,40 @@
     "untitled": "Untitled task",
     "typeVideo": "Video",
     "typeDigital": "Digital Human",
-    "typeImage": "Image Story"
+    "typeImage": "Image Story",
+    "typeMix": "Mix"
   },
   "settings": {
     "title": "Environment",
     "llm": {
-      "title": "LLM Configuration",
+      "title": "Large Language Models",
       "provider": "LLM Provider",
       "apiKey": "API Key",
       "baseUrl": "Base URL",
       "model": "Model Name",
       "secretKey": "Secret Key",
-      "accountId": "Account ID"
+      "accountId": "Account ID",
+      "primaryNote": "All text tasks (intent / script / narration / article / segments / subtitle translation) use this model; the vision model also falls back here when unset. Expand Text Override below to use different credentials for text."
     },
     "tts": {
       "title": "TTS Settings",
-      "defaultServer": "Default TTS Service",
+      "defaultServer": "TTS Provider",
+      "engineNote": "The dubbing engine routes by the voice selected per task (voice prefix); the global default is set in the card above, and provider keys are managed here.",
+      "voiceCard": "Dubbing Defaults (Engine / Voice / Rate)",
       "azureKey": "Azure Speech Key",
       "azureRegion": "Azure Speech Region",
       "siliconflowKey": "SiliconFlow API Key",
       "elevenlabsKey": "ElevenLabs API Key",
       "elevenlabsModel": "ElevenLabs Model",
       "mimoKey": "MiMo API Key",
+      "geminiKey": "Gemini API Key",
+      "geminiHint": "Gemini TTS shares the same key as Gemini in LLM settings (app.gemini_api_key)",
+      "volcengineAppId": "Volcengine App ID",
+      "volcengineToken": "Volcengine Access Token",
+      "volcengineCluster": "Volcengine Cluster",
+      "xfyunAppId": "Xfyun App ID",
+      "xfyunApiKey": "Xfyun API Key",
+      "xfyunApiSecret": "Xfyun API Secret",
       "fishspeechBaseUrl": "API URL",
       "fishspeechApiKey": "API Key",
       "fishspeechRefId": "Reference voice ID (optional)",
@@ -274,7 +298,7 @@
     },
     "aivideo": {
       "title": "AI Video Generation",
-      "hint": "Video generation models can directly produce video clips from text/images. If not configured, Soma still works with stock libraries. Recommended: Zhipu CogVideoX (flash model is free).",
+      "hint": "Text-to-video providers: generate video clips directly from text/images. If not configured, Soma still works with stock libraries. Unrelated to the \"Vision model\" in the LLM section — that one is an image-understanding LLM used for video-mix keyframe review and does not generate video. Recommended: Zhipu CogVideoX (flash model is free).",
       "zhipu": "Zhipu CogVideoX",
       "zhipuApiKey": "Zhipu API Key",
       "zhipuModel": "Zhipu Model",
@@ -293,9 +317,12 @@
     "system": {
       "title": "System Configuration",
       "ffmpegPath": "FFmpeg Path",
-      "threads": "Threads",
       "storagePath": "Storage Path",
-      "concurrentTasks": "Concurrent Tasks"
+      "concurrentTasks": "Concurrent Tasks",
+      "videoCodec": "Video Codec",
+      "videoCrf": "Final Encode CRF",
+      "videoCrfHint": "Lower = better quality & larger size (10-34, default 20; software encoders only)",
+      "videoPreset": "Encode Preset"
     },
     "save": "Save Configuration",
     "saveSuccess": "Configuration saved successfully",
@@ -314,11 +341,41 @@
       "optional": "Optional"
     },
     "desc": {
-      "llm": "Large language model for script generation (25+ providers)",
-      "tts": "TTS engines, default engine and provider API keys",
+      "llm": "Primary model plus optional vision / text overrides (field-level fallback)",
+      "tts": "Dubbing defaults (engine / voice / rate) and provider keys; engine routes by task voice prefix",
       "stock": "Stock site API keys (Pexels / Pixabay / Coverr)",
-      "aivideo": "AI video generation services (Zhipu / Kling / MiniMax)",
+      "aivideo": "Text-to-video generation services (Zhipu / Kling / MiniMax) — unrelated to the vision model (an image-understanding LLM)",
       "system": "FFmpeg path, task concurrency and storage path"
+    },
+    "models": {
+      "card": {
+        "text": "Text model (intent / script / narration / article / segments / subtitle translation)",
+        "vision": "Vision model = image-understanding LLM (for video-mix keyframe review; optional, falls back to the primary model; to generate videos, use the AI Video Generation section)"
+      },
+      "advanced": "Text model override (advanced, optional)",
+      "advNote": "Fill in only when text tasks need different provider / key / base_url / model than the primary one; blank fields fall back to the primary model. Does not affect vision.",
+      "lb": {
+        "provider": "provider",
+        "apiKey": "API Key",
+        "baseUrl": "base_url",
+        "model": "Model",
+        "engine": "Engine",
+        "voice": "Voice",
+        "rate": "Rate"
+      },
+      "ph": {
+        "tProviderDyn": "use primary ({provider})",
+        "tApiKey": "API Key, empty uses primary",
+        "tBaseUrl": "OpenAI-compatible base_url, empty uses primary",
+        "tModelDyn": "use primary ({model})",
+        "vProviderDyn": "use primary model ({provider})",
+        "vApiKey": "API Key, empty uses primary",
+        "vBaseUrl": "base_url, empty uses primary",
+        "vModelDyn": "use primary model ({model})",
+        "tEngine": "engine, empty = task param / voice-prefix routing (e.g. edge / siliconflow)",
+        "tVoice": "default voice, empty = zh-CN-XiaoxiaoNeural",
+        "tRate": "speaking rate, 0 = not set (e.g. 1.1)"
+      }
     }
   },
   "guide": {
@@ -535,7 +592,9 @@
     "log": "Log",
     "confirm": "Confirm",
     "deleteSuccess": "Deleted successfully",
-    "deleteFailed": "Delete failed"
+    "deleteFailed": "Delete failed",
+    "select": "Select",
+    "selectFiles": "Select Files"
   },
   "portrait": {
     "imageOnly": "Please upload an image file",
@@ -687,6 +746,10 @@
     "title": "Environment check: {names} not ready — core features may fail",
     "goto": "Open Settings"
   },
+<<<<<<< HEAD
+  "videoMix": {
+    "subtitle": "Batch video mashup with per-clip AI narration"
+=======
   "adWork": {
     "subtitle": "Collect assets by script structure, auto-compose product ads",
     "collectSubtitle": "Upload photos/videos by slot and fill in facts",
@@ -841,5 +904,6 @@
       "qc": "QC",
       "done": "Done"
     }
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
   }
 }

@@ -6,7 +6,9 @@ use crate::state;
 /// 新任务立即在新线程中启动执行；超出并发限制时任务进入等待队列；
 /// 队列也满时返回错误。任务完成后自动从队列中取下一个任务执行。
 use soma_core::error::SomaError;
-use soma_core::models::{DigitalHumanParams, ImageStoryParams, TaskStatus, VideoParams};
+use soma_core::models::{
+    DigitalHumanParams, ImageStoryParams, TaskStatus, VideoMixParams, VideoParams,
+};
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
@@ -51,6 +53,10 @@ enum QueuedTask {
         task_id: String,
         params: ImageStoryParams,
     },
+    VideoMix {
+        task_id: String,
+        params: VideoMixParams,
+    },
 }
 
 /// 在独立线程中执行任务，完成后释放并发槽位
@@ -84,6 +90,15 @@ fn spawn_task(task: QueuedTask) {
                     service::image_story::run_task(&task_id, &params)
                 }));
                 handle_image_story_task_result(&task_id, result);
+                lock_queue().task_done();
+            });
+        }
+        QueuedTask::VideoMix { task_id, params } => {
+            std::thread::spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    service::video_mix::run_task(&task_id, &params)
+                }));
+                handle_video_mix_task_result(&task_id, result);
                 lock_queue().task_done();
             });
         }
@@ -181,6 +196,36 @@ fn handle_image_story_task_result(
     }
 }
 
+/// 处理视频混剪任务执行结果
+fn handle_video_mix_task_result(task_id: &str, result: std::thread::Result<Result<(), SomaError>>) {
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            log::error!("video mix task {} failed: {:?}", task_id, e);
+            state::update_video_mix_task_data(
+                task_id,
+                Some(TaskStatus::Failed.as_i32()),
+                None,
+                None,
+                None,
+                Some(format!("{:?}", e)),
+            );
+        }
+        Err(panic_val) => {
+            let msg = panic_msg(panic_val);
+            log::error!("video mix task {} panicked: {}", task_id, msg);
+            state::update_video_mix_task_data(
+                task_id,
+                Some(TaskStatus::Failed.as_i32()),
+                None,
+                None,
+                None,
+                Some(format!("pipeline panicked: {}", msg)),
+            );
+        }
+    }
+}
+
 /// 从 panic 值提取消息
 fn panic_msg(panic_val: Box<dyn std::any::Any + Send>) -> String {
     if let Some(s) = panic_val.downcast_ref::<&str>() {
@@ -233,6 +278,15 @@ impl TaskQueue {
         params: ImageStoryParams,
     ) -> Result<(), SomaError> {
         self.enqueue(QueuedTask::ImageStory { task_id, params })
+    }
+
+    /// 添加视频混剪任务：有空闲并发位则立即启动，否则进入等待队列
+    pub fn add_video_mix_task(
+        &mut self,
+        task_id: String,
+        params: VideoMixParams,
+    ) -> Result<(), SomaError> {
+        self.enqueue(QueuedTask::VideoMix { task_id, params })
     }
 
     /// 通用入队逻辑：并发有空位则立即执行，否则入队等待，队列满则报错
@@ -288,4 +342,9 @@ pub fn add_dh_task(task_id: &str, params: &DigitalHumanParams) -> Result<(), Som
 /// 向全局任务队列添加新图片故事任务
 pub fn add_image_story_task(task_id: &str, params: &ImageStoryParams) -> Result<(), SomaError> {
     lock_queue().add_image_story_task(task_id.to_string(), params.clone())
+}
+
+/// 将视频混剪任务加入全局队列
+pub fn add_video_mix_task(task_id: &str, params: &VideoMixParams) -> Result<(), SomaError> {
+    lock_queue().add_video_mix_task(task_id.to_string(), params.clone())
 }

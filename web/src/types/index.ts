@@ -33,6 +33,7 @@ export interface VideoParams {
   video_language?: string
   n_threads?: number
   video_encoder?: string
+  video_transition_duration?: number
   custom_audio_file?: string
   video_materials?: MaterialInfo[]
   video_watermark?: string
@@ -193,6 +194,19 @@ export interface FontInfo {
   path: string
 }
 
+export interface ModelRoleConfig {
+  provider?: string
+  api_key?: string
+  base_url?: string
+  model?: string
+}
+
+export interface TtsRoleConfig {
+  provider?: string
+  voice?: string
+  rate?: number
+}
+
 export interface AppConfig {
   app: {
     name: string
@@ -204,6 +218,8 @@ export interface AppConfig {
     max_queued_tasks?: number
     video_source?: string
     video_codec?: string
+    video_crf?: number
+    video_preset?: string
     material_directory?: string
     edge_tts_timeout?: number
     endpoint?: string
@@ -225,6 +241,11 @@ export interface AppConfig {
     api_version?: string
     secret_key?: string
     account_id?: string
+  }
+  models?: {
+    text: ModelRoleConfig
+    vision: ModelRoleConfig
+    tts: TtsRoleConfig
   }
   tts: {
     provider: string
@@ -265,7 +286,6 @@ export interface AppConfig {
   }
   ffmpeg: {
     path: string
-    threads: number
   }
   whisper: {
     provider: string

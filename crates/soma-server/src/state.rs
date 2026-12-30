@@ -6,7 +6,8 @@ use lazy_static::lazy_static;
 /// 提供任务的创建、查询、更新、删除等 CRUD 操作。
 use soma_core::models::{
     AiVideoSegmentLog, DigitalHumanParams, DigitalHumanTaskInfo, ImageStoryParams,
-    ImageStoryTaskInfo, StoryboardScene, TaskInfo, TaskStatus, VideoParams,
+    ImageStoryTaskInfo, MixClipPlan, StoryboardScene, TaskInfo, TaskStatus, VideoMixParams,
+    VideoMixTaskInfo, VideoParams,
 };
 use std::sync::Mutex;
 
@@ -171,6 +172,9 @@ pub fn update_task_params(task_id: &str, params: &VideoParams) {
             if p.video_transition_mode.is_some() {
                 task.params.video_transition_mode = p.video_transition_mode.clone();
             }
+            if p.video_transition_duration.is_some() {
+                task.params.video_transition_duration = p.video_transition_duration;
+            }
             if p.video_clip_duration.is_some() {
                 task.params.video_clip_duration = p.video_clip_duration;
             }
@@ -315,6 +319,9 @@ pub fn update_task_params_from_json(task_id: &str, json: &serde_json::Value) {
             }
             if let Some(v) = j.get("video_transition_mode").and_then(|v| v.as_str()) {
                 task.params.video_transition_mode = Some(v.to_string());
+            }
+            if let Some(v) = j.get("video_transition_duration").and_then(|v| v.as_f64()) {
+                task.params.video_transition_duration = Some(v as f32);
             }
             if let Some(v) = j.get("video_clip_duration").and_then(|v| v.as_u64()) {
                 task.params.video_clip_duration = Some(v as u32);
@@ -669,6 +676,82 @@ pub fn update_image_story_task_data(
             }
             if let Some(p) = progress {
                 task.progress = p;
+            }
+            if let Some(ref v) = video_path {
+                task.video_path = Some(v.clone());
+            }
+            if let Some(ref e) = error_message {
+                task.error_message = Some(e.clone());
+            }
+            task.updated_at = chrono::Utc::now();
+        }),
+    );
+}
+
+// ===== 视频混剪任务管理函数 =====
+
+/// 创建视频混剪任务条目（状态 Processing）
+pub fn create_video_mix_task_entry(task_id: &str, params: VideoMixParams) {
+    let task = VideoMixTaskInfo::new(task_id.to_string(), params);
+    lock_store().create_video_mix(task);
+}
+
+/// 获取视频混剪任务
+pub fn get_video_mix_task(task_id: &str) -> Option<VideoMixTaskInfo> {
+    lock_store().get_video_mix(task_id)
+}
+
+/// 获取全部视频混剪任务（分页）
+pub fn get_all_video_mix_tasks(page: usize, page_size: usize) -> (Vec<VideoMixTaskInfo>, usize) {
+    let mut tasks = lock_store().get_all_video_mix();
+    tasks.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
+    let total = tasks.len();
+    let start = (page.saturating_sub(1)) * page_size;
+    let end = (start + page_size).min(total);
+    if start < total {
+        (tasks[start..end].to_vec(), total)
+    } else {
+        (vec![], total)
+    }
+}
+
+/// 删除视频混剪任务
+pub fn delete_video_mix_task(task_id: &str) -> bool {
+    lock_store().delete_video_mix(task_id)
+}
+
+/// 设置视频混剪任务状态
+pub fn set_video_mix_task_state(task_id: &str, state: TaskStatus) {
+    let state_val = state.as_i32();
+    lock_store().update_video_mix(
+        task_id,
+        Box::new(move |task| {
+            task.state = state_val;
+            task.updated_at = chrono::Utc::now();
+        }),
+    );
+}
+
+/// 更新视频混剪任务数据（可同时回写片段计划）
+pub fn update_video_mix_task_data(
+    task_id: &str,
+    state: Option<i32>,
+    progress: Option<u32>,
+    clip_plan: Option<Vec<MixClipPlan>>,
+    video_path: Option<String>,
+    error_message: Option<String>,
+) {
+    lock_store().update_video_mix(
+        task_id,
+        Box::new(move |task| {
+            if let Some(s) = state {
+                task.state = s;
+            }
+            if let Some(p) = progress {
+                task.progress = p;
+            }
+            if let Some(plan) = clip_plan {
+                task.clip_plan = Some(plan);
             }
             if let Some(ref v) = video_path {
                 task.video_path = Some(v.clone());

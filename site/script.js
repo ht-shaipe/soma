@@ -1,36 +1,75 @@
 (function () {
   'use strict';
 
-  /* ========== Nav Scroll Effect ========== */
+  /* ========== Elements ========== */
   var nav = document.getElementById('nav');
   var burger = document.getElementById('burger');
   var navLinks = document.querySelector('.nav-links');
+  var scrollProgress = document.getElementById('scrollProgress');
+  var backTop = document.getElementById('backTop');
 
-  window.addEventListener('scroll', function () {
-    if (window.scrollY > 20) {
-      nav.classList.add('scrolled');
-    } else {
-      nav.classList.remove('scrolled');
+  /* ========== Scroll: Nav + Progress + BackTop + NavHighlight ========== */
+  var sections = document.querySelectorAll('section[id]');
+  var navAnchors = navLinks.querySelectorAll('a[data-target]');
+
+  function onScroll() {
+    var sy = window.scrollY;
+    var docH = document.documentElement.scrollHeight - window.innerHeight;
+    var pct = docH > 0 ? (sy / docH) * 100 : 0;
+
+    if (sy > 20) nav.classList.add('scrolled');
+    else nav.classList.remove('scrolled');
+
+    scrollProgress.style.width = pct + '%';
+
+    if (sy > 600) backTop.classList.add('show');
+    else backTop.classList.remove('show');
+
+    var current = '';
+    for (var i = 0; i < sections.length; i++) {
+      var top = sections[i].getBoundingClientRect().top;
+      if (top < 120) current = sections[i].id;
     }
-  });
+    navAnchors.forEach(function (a) {
+      if (a.dataset.target === current) a.classList.add('active');
+      else a.classList.remove('active');
+    });
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
 
+  /* ========== Burger Menu ========== */
   burger.addEventListener('click', function () {
     navLinks.classList.toggle('open');
+    burger.classList.toggle('open');
   });
-
-  navLinks.querySelectorAll('a').forEach(function (link) {
+  navAnchors.forEach(function (link) {
     link.addEventListener('click', function () {
       navLinks.classList.remove('open');
+      burger.classList.remove('open');
     });
   });
 
-  /* ========== Reveal on Scroll ========== */
+  /* ========== Back to Top ========== */
+  backTop.addEventListener('click', function () {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+
+  /* ========== Reveal on Scroll (with stagger) ========== */
   var reveals = document.querySelectorAll('.reveal');
+  reveals.forEach(function (el, i) {
+    var siblings = el.parentElement ? el.parentElement.children : [];
+    var idx = 0;
+    for (var j = 0; j < siblings.length; j++) {
+      if (siblings[j] === el) { idx = j; break; }
+    }
+    if (idx > 0 && idx <= 3) el.classList.add('reveal-delay-' + idx);
+  });
   var observer = new IntersectionObserver(
     function (entries) {
       entries.forEach(function (entry) {
         if (entry.isIntersecting) {
-          entry.target.classList.add('visible');
+          entry.target.classList.add('reveal-in');
           observer.unobserve(entry.target);
         }
       });
@@ -70,7 +109,7 @@
   if (!canvas) return;
   var ctx = canvas.getContext('2d');
   var particles = [];
-  var PARTICLE_COUNT = 60;
+  var PARTICLE_COUNT = 90;
   var colors = ['#6366f1', '#8b5cf6', '#ec4899', '#06b6d4'];
 
   function resizeCanvas() {
@@ -80,8 +119,8 @@
   resizeCanvas();
   window.addEventListener('resize', resizeCanvas);
 
-  function createParticle() {
-    return {
+  for (var i = 0; i < PARTICLE_COUNT; i++) {
+    particles.push({
       x: Math.random() * canvas.width,
       y: Math.random() * canvas.height,
       vx: (Math.random() - 0.5) * 0.4,
@@ -89,30 +128,22 @@
       r: Math.random() * 2 + 0.8,
       color: colors[Math.floor(Math.random() * colors.length)],
       alpha: Math.random() * 0.5 + 0.15
-    };
-  }
-
-  for (var i = 0; i < PARTICLE_COUNT; i++) {
-    particles.push(createParticle());
+    });
   }
 
   function animateParticles() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-
     for (var i = 0; i < particles.length; i++) {
       var p = particles[i];
-      p.x += p.vx;
-      p.y += p.vy;
+      p.x += p.vx; p.y += p.vy;
       if (p.x < 0 || p.x > canvas.width) p.vx *= -1;
       if (p.y < 0 || p.y > canvas.height) p.vy *= -1;
-
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
       ctx.fillStyle = p.color;
       ctx.globalAlpha = p.alpha;
       ctx.fill();
     }
-
     for (var a = 0; a < particles.length; a++) {
       for (var b = a + 1; b < particles.length; b++) {
         var dx = particles[a].x - particles[b].x;
@@ -142,8 +173,7 @@
       var target = document.querySelector(href);
       if (!target) return;
       e.preventDefault();
-      var offset = 72;
-      var pos = target.getBoundingClientRect().top + window.scrollY - offset;
+      var pos = target.getBoundingClientRect().top + window.scrollY - 72;
       window.scrollTo({ top: pos, behavior: 'smooth' });
     });
   });

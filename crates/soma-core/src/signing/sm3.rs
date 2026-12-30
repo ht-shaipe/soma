@@ -1,9 +1,10 @@
 //! SM3 密码哈希算法
 //!
-//! 中国国密标准 SM3，用于抖音 a_bogus 签名。
+//! 中国国密标准 SM3（GB/T 32905-2016），用于抖音 a_bogus 签名。
+//! 含官方测试向量（见文件末尾测试）。
 
 const IV: [u32; 8] = [
-    0x7380166f, 0x49142869, 0x6445e8c3, 0x77e5f0ff, 0x6e6e6e6e, 0x8c8c8c8c, 0x9c9c9c9c, 0xbcdef0ff,
+    0x7380166f, 0x4914b2b9, 0x172442d7, 0xda8a0600, 0xa96f30bc, 0x163138aa, 0xe38dee4d, 0xb0fb0e4e,
 ];
 
 fn t(j: usize) -> u32 {
@@ -62,7 +63,10 @@ pub fn sm3(data: &[u8]) -> [u8; 32] {
             ]);
         }
         for i in 16..68 {
-            w[i] = p1(w[i - 16] ^ w[i - 9] ^ w[i - 2].rotate_left(15)) ^ w[i - 13] ^ w[i - 6];
+            // 标准消息扩展：Wi = P1(Wi-16 ^ Wi-9 ^ (Wi-3 <<< 15)) ^ (Wi-13 <<< 7) ^ Wi-6
+            w[i] = p1(w[i - 16] ^ w[i - 9] ^ w[i - 3].rotate_left(15))
+                ^ w[i - 13].rotate_left(7)
+                ^ w[i - 6];
         }
 
         let mut a = v[0];
@@ -84,7 +88,8 @@ pub fn sm3(data: &[u8]) -> [u8; 32] {
             let tt1 = ff(a, b, c, j)
                 .wrapping_add(d)
                 .wrapping_add(ss2)
-                .wrapping_add(w[j + 4]);
+                // 标准轮函数：TT1 = FFj(A,B,C) + D + SS2 + W'[j]，W'[j] = W[j] ^ W[j+4]
+                .wrapping_add(w[j] ^ w[j + 4]);
             let tt2 = gg(e, f, g, j)
                 .wrapping_add(h)
                 .wrapping_add(ss1)
@@ -121,4 +126,46 @@ pub fn sm3(data: &[u8]) -> [u8; 32] {
 pub fn sm3_hex(data: &[u8]) -> String {
     let hash = sm3(data);
     hash.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// GB/T 32905-2016 官方测试向量 例1
+    #[test]
+    fn standard_vector_abc() {
+        assert_eq!(
+            sm3_hex(b"abc"),
+            "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
+        );
+    }
+
+    /// GB/T 32905-2016 官方测试向量 例2（消息 "abcd" 重复 16 次，64 字节）
+    #[test]
+    fn standard_vector_abcd_x16() {
+        assert_eq!(
+            sm3_hex(b"abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcdabcd"),
+            "debe9ff92275b8a138604889c18e5a4d6fdb70e5387e5765293dcba39c0c5732"
+        );
+    }
+
+    /// 空消息（单块填充路径）
+    #[test]
+    fn empty_message() {
+        assert_eq!(
+            sm3_hex(b""),
+            "1ab21d8355cfa17f8e61194831e81a8f22bec8c728fefb747ed035eb5082aa2b"
+        );
+    }
+
+    /// 跨多块的长消息（512 字节）
+    #[test]
+    fn long_message() {
+        let data = b"abcdefgh".repeat(64);
+        assert_eq!(
+            sm3_hex(&data),
+            "4ea21210cc9ef1350c7372d3f9dcfc6400185914dcbfbfe8661e4e6161165469"
+        );
+    }
 }

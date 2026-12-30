@@ -19,6 +19,7 @@ use soma_core::models::{VideoAspect, VideoParams};
 fn build_ffmpeg(conf: &AppConfig, n_threads: u32, encoder: Option<&str>) -> soma_video::Ffmpeg {
     let codec = encoder.unwrap_or(conf.get_video_codec());
     soma_video::Ffmpeg::new(&conf.get_ffmpeg_binary(), n_threads, codec)
+        .with_quality(Some(conf.get_video_crf()), Some(conf.get_video_preset()))
 }
 
 /// 解析输出路径：显式指定优先，否则写入产物目录（文件名取 output_name）
@@ -62,6 +63,9 @@ pub struct VideoConcatInput {
     /// 转场模式（FadeIn/FadeOut/None/Shuffle 等），缺省 FadeIn
     #[serde(default)]
     pub transition_mode: Option<String>,
+    /// 转场特效时长（秒），缺省 1.0，clamp [0.1, 3.0]
+    #[serde(default)]
+    pub transition_duration: Option<f32>,
     /// 输出文件路径；缺省写入产物目录 combined.mp4
     #[serde(default)]
     pub output_path: Option<String>,
@@ -121,6 +125,7 @@ impl TypedFeature for VideoConcatFeature {
             &output_path,
             &aspect,
             input.clip_duration.unwrap_or(4),
+            input.transition_duration.unwrap_or(1.0),
             input.transition_mode.as_deref().unwrap_or("FadeIn"),
         )?;
         register_video(ctx, &output_path);

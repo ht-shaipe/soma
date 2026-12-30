@@ -42,6 +42,7 @@ pub fn register_builtin(registry: &FeatureRegistry) -> Result<(), SomaError> {
     registry.register(Arc::new(llm::LlmNarrationFeature))?;
     registry.register(Arc::new(llm::LlmTermsFeature))?;
     registry.register(Arc::new(llm::LlmSocialFeature))?;
+    registry.register(Arc::new(llm::LlmMixNarrationFeature))?;
     registry.register(Arc::new(tts::TtsSynthesizeFeature))?;
     registry.register(Arc::new(subtitle::SubtitleGenerateFeature))?;
     registry.register(Arc::new(materials::MaterialGenerateFeature))?;

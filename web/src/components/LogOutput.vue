@@ -1,9 +1,9 @@
 <template>
   <div v-if="logs.length > 0" class="log-section">
     <div class="section-title">{{ $t('common.log') }}</div>
-    <div class="log-container" ref="logContainer">
+    <el-scrollbar class="log-container" ref="logContainer" max-height="220px">
       <div v-for="(log, i) in logs" :key="i">{{ log }}</div>
-    </div>
+    </el-scrollbar>
   </div>
 </template>
 
@@ -13,12 +13,12 @@ import { useTaskStore } from '@/stores/task'
 
 const taskStore = useTaskStore()
 const logs = computed(() => taskStore.logs)
-const logContainer = ref<HTMLDivElement>()
+const logContainer = ref<any>()
 
 watch(logs, () => {
   nextTick(() => {
     if (logContainer.value) {
-      logContainer.value.scrollTop = logContainer.value.scrollHeight
+      logContainer.value.setScrollTop(logContainer.value.wrapRef?.scrollHeight ?? 0)
     }
   })
 }, { deep: true })

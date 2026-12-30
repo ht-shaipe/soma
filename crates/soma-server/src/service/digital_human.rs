@@ -25,6 +25,7 @@ pub fn dh_params_to_video_params(params: &DigitalHumanParams) -> VideoParams {
         video_aspect: params.video_aspect.clone(),
         video_concat_mode: None,
         video_transition_mode: None,
+        video_transition_duration: None,
         video_clip_duration: None,
         match_materials_to_script: None,
         video_count: Some(1),

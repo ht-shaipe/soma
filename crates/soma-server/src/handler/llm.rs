@@ -67,7 +67,6 @@ pub async fn distribute_storyboard(param: &RequestParameter) -> Result<Value> {
 /// 返回：包含 script 字段的 JSON 对象
 async fn generate_script(param: &RequestParameter) -> Result<Value> {
     let conf = Config::get();
-    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
 
     // 从请求参数中提取脚本生成所需字段
     let subject = param.value.get_def_string("videoSubject", "");
@@ -76,7 +75,7 @@ async fn generate_script(param: &RequestParameter) -> Result<Value> {
     let prompt = param.value.get_def_string("videoScriptPrompt", "");
     let system_prompt = param.value.get_def_string("customSystemPrompt", "");
     // 允许请求级别覆盖默认提供商
-    let req_provider = param.value.get_def_string("provider", provider);
+    let req_provider = param.value.get_def_string("provider", "");
 
     let intent_style = param.value.get_def_string("intentStyle", "");
     let intent_mood = param.value.get_def_string("intentMood", "");
@@ -152,12 +151,11 @@ async fn generate_script(param: &RequestParameter) -> Result<Value> {
 /// 返回：包含 terms 数组的 JSON 对象
 async fn generate_terms(param: &RequestParameter) -> Result<Value> {
     let conf = Config::get();
-    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
 
     let subject = param.value.get_def_string("videoSubject", "");
     let script = param.value.get_def_string("videoScript", "");
     let amount = param.value.get_i32("amount", 5) as usize;
-    let req_provider = param.value.get_def_string("provider", provider);
+    let req_provider = param.value.get_def_string("provider", "");
 
     let terms =
         crate::service::llm::generate_terms(&req_provider, &subject, &script, amount, &conf)
@@ -177,12 +175,11 @@ async fn generate_terms(param: &RequestParameter) -> Result<Value> {
 /// 返回：包含 title、description、tags 的 JSON 对象
 async fn generate_social(param: &RequestParameter) -> Result<Value> {
     let conf = Config::get();
-    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
 
     let subject = param.value.get_def_string("videoSubject", "");
     let script = param.value.get_def_string("videoScript", "");
     let platform = param.value.get_def_string("platform", "tiktok");
-    let req_provider = param.value.get_def_string("provider", provider);
+    let req_provider = param.value.get_def_string("provider", "");
 
     let metadata = crate::service::llm::generate_social_metadata(
         &req_provider,
@@ -224,8 +221,8 @@ async fn generate_social(param: &RequestParameter) -> Result<Value> {
 
 async fn generate_intent(param: &RequestParameter) -> Result<Value> {
     let conf = Config::get();
-    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
-    let req_provider = param.value.get_def_string("provider", provider);
+    // 仅当请求显式携带 provider 时作为提示；留空走 [models.text] 角色配置解析
+    let req_provider = param.value.get_def_string("provider", "");
 
     let subject = param.value.get_def_string("videoSubject", "");
     let language = param.value.get_def_string("videoLanguage", "");
@@ -250,8 +247,8 @@ async fn generate_intent(param: &RequestParameter) -> Result<Value> {
 
 async fn generate_storyboard_api(param: &RequestParameter) -> Result<Value> {
     let conf = Config::get();
-    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
-    let req_provider = param.value.get_def_string("provider", provider);
+    // 仅当请求显式携带 provider 时作为提示；留空走 [models.text] 角色配置解析
+    let req_provider = param.value.get_def_string("provider", "");
 
     let subject = param.value.get_def_string("videoSubject", "");
     let script = param.value.get_def_string("videoScript", "");

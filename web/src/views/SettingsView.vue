@@ -38,7 +38,7 @@
           </div>
         </div>
       </section>
-      <!-- ── 大语言模型 ── -->
+      <!-- ── 大语言模型：基线 + 文本/视觉角色 ── -->
       <section id="sec-llm" class="set-section">
         <div class="sec-head">
           <div class="sec-icon llm"><el-icon :size="20"><MagicStick /></el-icon></div>
@@ -46,11 +46,14 @@
             <div class="sec-title">{{ $t('settings.llm.title') }}</div>
             <div class="sec-desc">{{ $t('settings.desc.llm') }}</div>
           </div>
-          <el-tag :type="sections[0].status === 'ok' ? 'success' : 'warning'" round effect="light">
-            {{ sections[0].status === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
+          <el-tag :type="sectionStatus('llm') === 'ok' ? 'success' : 'warning'" round effect="light">
+            {{ sectionStatus('llm') === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
           </el-tag>
         </div>
-        <div class="sec-fields">
+
+        <el-card class="panel-card" shadow="never">
+          <template #header><span>{{ $t('settings.models.card.text') }}</span></template>
+          <el-alert type="info" :closable="false" class="!mb-4" :title="$t('settings.llm.primaryNote')" />
           <div class="form-row">
             <div class="form-label">{{ $t('settings.llm.provider') }}</div>
             <el-select v-model="llmProvider" style="width: 100%" @change="onProviderChange">
@@ -84,7 +87,45 @@
             <el-input v-model="llmAccountId" />
           </div>
           <el-alert v-if="currentProviderInfo?.tip" :title="currentProviderInfo.tip" type="info" :closable="false" />
-        </div>
+        </el-card>
+
+        <el-card class="panel-card" shadow="never">
+          <template #header><span>{{ $t('settings.models.card.vision') }}</span></template>
+          <div class="models-grid">
+            <el-input v-model="visionModelProvider" :placeholder="$t('settings.models.ph.vProviderDyn', { provider: textEffectiveProvider })">
+              <template #prepend>{{ $t('settings.models.lb.provider') }}</template>
+            </el-input>
+            <el-input v-model="visionModelApiKey" :placeholder="$t('settings.models.ph.vApiKey')" show-password>
+              <template #prepend>{{ $t('settings.models.lb.apiKey') }}</template>
+            </el-input>
+            <el-input v-model="visionModelBaseUrl" :placeholder="$t('settings.models.ph.vBaseUrl')">
+              <template #prepend>{{ $t('settings.models.lb.baseUrl') }}</template>
+            </el-input>
+            <el-input v-model="visionModelModel" :placeholder="$t('settings.models.ph.vModelDyn', { model: textEffectiveModel })">
+              <template #prepend>{{ $t('settings.models.lb.model') }}</template>
+            </el-input>
+          </div>
+        </el-card>
+
+        <el-collapse class="adv-collapse">
+          <el-collapse-item :title="$t('settings.models.advanced')" name="text-override">
+            <el-alert type="info" :closable="false" class="!mb-4" :title="$t('settings.models.advNote')" />
+            <div class="models-grid">
+              <el-input v-model="textModelProvider" :placeholder="$t('settings.models.ph.tProviderDyn', { provider: textEffectiveProvider })">
+                <template #prepend>{{ $t('settings.models.lb.provider') }}</template>
+              </el-input>
+              <el-input v-model="textModelApiKey" :placeholder="$t('settings.models.ph.tApiKey')" show-password>
+                <template #prepend>{{ $t('settings.models.lb.apiKey') }}</template>
+              </el-input>
+              <el-input v-model="textModelBaseUrl" :placeholder="$t('settings.models.ph.tBaseUrl')">
+                <template #prepend>{{ $t('settings.models.lb.baseUrl') }}</template>
+              </el-input>
+              <el-input v-model="textModelModel" :placeholder="$t('settings.models.ph.tModelDyn', { model: textEffectiveModel })">
+                <template #prepend>{{ $t('settings.models.lb.model') }}</template>
+              </el-input>
+            </div>
+          </el-collapse-item>
+        </el-collapse>
       </section>
 
       <!-- ── 语音合成 ── -->
@@ -95,11 +136,26 @@
             <div class="sec-title">{{ $t('settings.tts.title') }}</div>
             <div class="sec-desc">{{ $t('settings.desc.tts') }}</div>
           </div>
-          <el-tag :type="sections[1].status === 'ok' ? 'success' : 'warning'" round effect="light">
-            {{ sections[1].status === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
+          <el-tag :type="sectionStatus('tts') === 'ok' ? 'success' : 'warning'" round effect="light">
+            {{ sectionStatus('tts') === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
           </el-tag>
         </div>
         <div class="sec-fields">
+          <el-card class="panel-card" shadow="never">
+            <template #header><span>{{ $t('settings.tts.voiceCard') }}</span></template>
+            <div class="models-grid tts">
+              <el-input v-model="ttsRoleProvider" :placeholder="$t('settings.models.ph.tEngine')">
+                <template #prepend>{{ $t('settings.models.lb.engine') }}</template>
+              </el-input>
+              <el-input v-model="ttsRoleVoice" :placeholder="$t('settings.models.ph.tVoice')">
+                <template #prepend>{{ $t('settings.models.lb.voice') }}</template>
+              </el-input>
+              <el-input v-model="ttsRoleRate" :placeholder="$t('settings.models.ph.tRate')">
+                <template #prepend>{{ $t('settings.models.lb.rate') }}</template>
+              </el-input>
+            </div>
+          </el-card>
+          <el-alert type="info" :closable="false" class="!mb-4" :title="$t('settings.tts.engineNote')" />
           <div class="form-row">
             <div class="form-label">{{ $t('settings.tts.defaultServer') }}</div>
             <el-select v-model="ttsProvider" style="width: 100%">
@@ -110,6 +166,8 @@
               <el-option label="Xiaomi MiMo TTS" value="mimo" />
               <el-option label="ElevenLabs TTS" value="elevenlabs" />
               <el-option label="Fish-Speech S2" value="fishspeech" />
+              <el-option label="火山引擎 TTS" value="volcengine" />
+              <el-option label="讯飞 TTS (Xfyun)" value="xfyun" />
             </el-select>
           </div>
           <div class="form-grid">
@@ -142,6 +200,43 @@
             <div class="form-label">{{ $t('settings.tts.mimoKey') }}</div>
             <el-input v-model="mimoKey" type="password" show-password />
           </div>
+          <div v-if="ttsProvider === 'gemini'" class="form-row">
+            <div class="form-label">{{ $t('settings.tts.geminiKey') }}</div>
+            <el-input v-model="geminiTtsKey" type="password" show-password />
+            <div class="form-hint">{{ $t('settings.tts.geminiHint') }}</div>
+          </div>
+          <template v-if="ttsProvider === 'volcengine'">
+            <div class="form-grid">
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.tts.volcengineAppId') }}</div>
+                <el-input v-model="volcengineAppId" />
+              </div>
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.tts.volcengineToken') }}</div>
+                <el-input v-model="volcengineToken" type="password" show-password />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-label">{{ $t('settings.tts.volcengineCluster') }}</div>
+              <el-input v-model="volcengineCluster" placeholder="volcano_tts" />
+            </div>
+          </template>
+          <template v-if="ttsProvider === 'xfyun'">
+            <div class="form-grid">
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.tts.xfyunAppId') }}</div>
+                <el-input v-model="xfyunAppId" />
+              </div>
+              <div class="form-row">
+                <div class="form-label">{{ $t('settings.tts.xfyunApiKey') }}</div>
+                <el-input v-model="xfyunApiKey" type="password" show-password />
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-label">{{ $t('settings.tts.xfyunApiSecret') }}</div>
+              <el-input v-model="xfyunApiSecret" type="password" show-password />
+            </div>
+          </template>
           <template v-if="ttsProvider === 'fishspeech'">
             <div class="form-row">
               <div class="form-label">{{ $t('settings.tts.fishspeechBaseUrl') }}</div>
@@ -174,8 +269,8 @@
             <div class="sec-title">{{ $t('settings.stock.title') }}</div>
             <div class="sec-desc">{{ $t('settings.desc.stock') }}</div>
           </div>
-          <el-tag :type="sections[2].status === 'ok' ? 'success' : 'warning'" round effect="light">
-            {{ sections[2].status === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
+          <el-tag :type="sectionStatus('stock') === 'ok' ? 'success' : 'warning'" round effect="light">
+            {{ sectionStatus('stock') === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
           </el-tag>
         </div>
         <div class="sec-fields">
@@ -204,8 +299,8 @@
             <div class="sec-title">{{ $t('settings.aivideo.title') }}</div>
             <div class="sec-desc">{{ $t('settings.desc.aivideo') }}</div>
           </div>
-          <el-tag :type="sections[3].status === 'ok' ? 'success' : 'warning'" round effect="light">
-            {{ sections[3].status === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
+          <el-tag :type="sectionStatus('aivideo') === 'ok' ? 'success' : 'warning'" round effect="light">
+            {{ sectionStatus('aivideo') === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
           </el-tag>
         </div>
         <div class="sec-fields">
@@ -302,27 +397,45 @@
             <div class="sec-title">{{ $t('settings.system.title') }}</div>
             <div class="sec-desc">{{ $t('settings.desc.system') }}</div>
           </div>
-          <el-tag :type="sections[4].status === 'ok' ? 'success' : 'warning'" round effect="light">
-            {{ sections[4].status === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
+          <el-tag :type="sectionStatus('system') === 'ok' ? 'success' : 'warning'" round effect="light">
+            {{ sectionStatus('system') === 'ok' ? $t('settings.status.configured') : $t('settings.status.notConfigured') }}
           </el-tag>
         </div>
         <div class="sec-fields">
           <div class="form-grid">
             <div class="form-row">
               <div class="form-label">{{ $t('settings.system.ffmpegPath') }}</div>
-              <el-input v-model="ffmpegPath" />
-            </div>
-            <div class="form-row">
-              <div class="form-label">{{ $t('settings.system.threads') }}</div>
-              <el-input-number v-model="ffmpegThreads" :min="1" :max="32" style="width: 100%" />
+              <PathPicker v-model="ffmpegPath" type="file" :filters="[{ name: 'FFmpeg', extensions: ['ffmpeg', 'exe'] }]" />
             </div>
             <div class="form-row">
               <div class="form-label">{{ $t('settings.system.storagePath') }}</div>
-              <el-input v-model="storagePath" />
+              <PathPicker v-model="storagePath" type="directory" />
             </div>
             <div class="form-row">
               <div class="form-label">{{ $t('settings.system.concurrentTasks') }}</div>
               <el-input-number v-model="concurrentTasks" :min="1" :max="10" style="width: 100%" />
+            </div>
+            <div class="form-row">
+              <div class="form-label">{{ $t('settings.system.videoCodec') }}</div>
+              <el-select v-model="videoCodec" style="width: 100%">
+                <el-option label="libx264 (CPU)" value="libx264" />
+                <el-option label="libx265 (CPU·高压缩)" value="libx265" />
+                <el-option label="NVIDIA NVENC" value="h264_nvenc" />
+                <el-option label="AMD AMF" value="h264_amf" />
+                <el-option label="Intel QSV" value="h264_qsv" />
+                <el-option label="macOS VideoToolbox" value="h264_videotoolbox" />
+              </el-select>
+            </div>
+            <div class="form-row">
+              <div class="form-label">{{ $t('settings.system.videoCrf') }}</div>
+              <el-input-number v-model="videoCrf" :min="10" :max="34" style="width: 100%" />
+              <div class="form-hint">{{ $t('settings.system.videoCrfHint') }}</div>
+            </div>
+            <div class="form-row">
+              <div class="form-label">{{ $t('settings.system.videoPreset') }}</div>
+              <el-select v-model="videoPreset" style="width: 100%">
+                <el-option v-for="p in ['ultrafast', 'veryfast', 'fast', 'medium', 'slow', 'slower']" :key="p" :label="p" :value="p" />
+              </el-select>
             </div>
           </div>
         </div>
@@ -347,6 +460,7 @@ import { useConfigStore } from '@/stores/config'
 import api, { extractData } from '@/api'
 import { useI18n } from 'vue-i18n'
 import type { LlmProviderOption } from '@/types'
+import PathPicker from '@/components/PathPicker.vue'
 
 const configStore = useConfigStore()
 const { t } = useI18n()
@@ -397,6 +511,29 @@ const llmApiKey = ref(configStore.config.llm.api_key)
 const llmBaseUrl = ref(configStore.config.llm.base_url)
 const llmModel = ref(configStore.config.llm.model)
 
+// ── 模型角色（文本/视觉/TTS，留空继承上方 LLM 配置）──
+const modelDefaults = () => ({
+  text: { provider: '', api_key: '', base_url: '', model: '' },
+  vision: { provider: '', api_key: '', base_url: '', model: '' },
+  tts: { provider: '', voice: '', rate: 0 },
+})
+const modelsForm = ref(configStore.config.models ?? modelDefaults())
+const textModelProvider = ref(modelsForm.value.text.provider)
+const textModelApiKey = ref(modelsForm.value.text.api_key)
+const textModelBaseUrl = ref(modelsForm.value.text.base_url)
+const textModelModel = ref(modelsForm.value.text.model)
+const visionModelProvider = ref(modelsForm.value.vision.provider)
+const visionModelApiKey = ref(modelsForm.value.vision.api_key)
+const visionModelBaseUrl = ref(modelsForm.value.vision.base_url)
+const visionModelModel = ref(modelsForm.value.vision.model)
+const ttsRoleProvider = ref(modelsForm.value.tts.provider)
+const ttsRoleVoice = ref(modelsForm.value.tts.voice)
+const ttsRoleRate = ref(modelsForm.value.tts.rate)
+
+/** 继承链可视化：文本角色回退到基线；视觉角色回退到文本角色 */
+const textEffectiveProvider = computed(() => textModelProvider.value || llmProvider.value || 'openai')
+const textEffectiveModel = computed(() => textModelModel.value || llmModel.value || '')
+
 /** 各提供商常用模型建议（下拉可搜索、可自填任意模型名） */
 const SUGGESTED_MODELS: Record<string, string[]> = {
   openai: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'o4-mini'],
@@ -428,6 +565,13 @@ const mimoKey = ref(configStore.config.tts.mimo_key || '')
 const fishspeechBaseUrl = ref(configStore.config.tts.fishspeech_base_url || '')
 const fishspeechApiKey = ref(configStore.config.tts.fishspeech_api_key || '')
 const fishspeechReferenceId = ref(configStore.config.tts.fishspeech_reference_id || '')
+const geminiTtsKey = ref(configStore.config.tts.gemini_key || '')
+const volcengineAppId = ref(configStore.config.tts.volcengine_app_id || '')
+const volcengineToken = ref(configStore.config.tts.volcengine_access_token || '')
+const volcengineCluster = ref(configStore.config.tts.volcengine_cluster || '')
+const xfyunAppId = ref(configStore.config.tts.xfyun_app_id || '')
+const xfyunApiKey = ref(configStore.config.tts.xfyun_api_key || '')
+const xfyunApiSecret = ref(configStore.config.tts.xfyun_api_secret || '')
 const narrationEmotionTags = ref(configStore.config.app.narration_emotion_tags || false)
 
 // 素材源
@@ -449,7 +593,9 @@ const videoGenTimeout = ref(configStore.config.aivideo?.video_gen_timeout || 300
 
 // 系统
 const ffmpegPath = ref(configStore.config.ffmpeg.path)
-const ffmpegThreads = ref(configStore.config.ffmpeg.threads)
+const videoCodec = ref(configStore.config.app.video_codec ?? 'libx264')
+const videoCrf = ref(configStore.config.app.video_crf ?? 20)
+const videoPreset = ref(configStore.config.app.video_preset ?? 'medium')
 const storagePath = ref(configStore.config.app.storage_path)
 const concurrentTasks = ref(configStore.config.app.concurrent_tasks)
 
@@ -470,7 +616,26 @@ watch(() => configStore.config, (cfg) => {
   fishspeechBaseUrl.value = cfg.tts.fishspeech_base_url || ''
   fishspeechApiKey.value = cfg.tts.fishspeech_api_key || ''
   fishspeechReferenceId.value = cfg.tts.fishspeech_reference_id || ''
+  geminiTtsKey.value = cfg.tts.gemini_key || ''
+  volcengineAppId.value = cfg.tts.volcengine_app_id || ''
+  volcengineToken.value = cfg.tts.volcengine_access_token || ''
+  volcengineCluster.value = cfg.tts.volcengine_cluster || ''
+  xfyunAppId.value = cfg.tts.xfyun_app_id || ''
+  xfyunApiKey.value = cfg.tts.xfyun_api_key || ''
+  xfyunApiSecret.value = cfg.tts.xfyun_api_secret || ''
   narrationEmotionTags.value = cfg.app.narration_emotion_tags || false
+  // 模型角色（文本/视觉/TTS）回填
+  textModelProvider.value = cfg.models?.text?.provider || ''
+  textModelApiKey.value = cfg.models?.text?.api_key || ''
+  textModelBaseUrl.value = cfg.models?.text?.base_url || ''
+  textModelModel.value = cfg.models?.text?.model || ''
+  visionModelProvider.value = cfg.models?.vision?.provider || ''
+  visionModelApiKey.value = cfg.models?.vision?.api_key || ''
+  visionModelBaseUrl.value = cfg.models?.vision?.base_url || ''
+  visionModelModel.value = cfg.models?.vision?.model || ''
+  ttsRoleProvider.value = cfg.models?.tts?.provider || ''
+  ttsRoleVoice.value = cfg.models?.tts?.voice || ''
+  ttsRoleRate.value = cfg.models?.tts?.rate || 0
   pexelsApiKey.value = cfg.stock.pexels_api_key
   pixabayApiKey.value = cfg.stock.pixabay_api_key
   coverrApiKey.value = cfg.stock.coverr_api_key
@@ -485,7 +650,9 @@ watch(() => configStore.config, (cfg) => {
   viduVideoModel.value = cfg.aivideo?.vidu_video_model || 'viduq3-turbo'
   videoGenTimeout.value = cfg.aivideo?.video_gen_timeout || 300
   ffmpegPath.value = cfg.ffmpeg.path
-  ffmpegThreads.value = cfg.ffmpeg.threads
+  videoCodec.value = cfg.app.video_codec ?? 'libx264'
+  videoCrf.value = cfg.app.video_crf ?? 20
+  videoPreset.value = cfg.app.video_preset ?? 'medium'
   storagePath.value = cfg.app.storage_path
   concurrentTasks.value = cfg.app.concurrent_tasks
 }, { deep: true })
@@ -523,6 +690,9 @@ const ttsOk = computed(() => {
   if (ttsProvider.value === 'siliconflow') return !!siliconflowKey.value.trim()
   if (ttsProvider.value === 'elevenlabs') return !!elevenlabsKey.value.trim()
   if (ttsProvider.value === 'mimo') return !!mimoKey.value.trim()
+  if (ttsProvider.value === 'gemini') return !!geminiTtsKey.value.trim()
+  if (ttsProvider.value === 'volcengine') return !!volcengineAppId.value.trim() && !!volcengineToken.value.trim()
+  if (ttsProvider.value === 'xfyun') return !!xfyunAppId.value.trim() && !!xfyunApiKey.value.trim() && !!xfyunApiSecret.value.trim()
   if (ttsProvider.value === 'fishspeech') return !!fishspeechBaseUrl.value.trim()
   return true
 })
@@ -538,6 +708,9 @@ const sections = computed(() => [
   { key: 'aivideo', label: 'settings.aivideo.title', desc: 'settings.desc.aivideo', status: aivideoOk.value ? 'ok' : 'todo' },
   { key: 'system', label: 'settings.system.title', desc: 'settings.desc.system', status: systemOk.value ? 'ok' : 'todo' },
 ])
+
+/** 按 key 查找分区状态（模板徽标用，避免索引漂移） */
+const sectionStatus = (key: string) => sections.value.find(s => s.key === key)?.status ?? 'ok'
 
 // ── 未保存更改检测（以最近一次保存/加载的表单快照为基线）──
 const savedBaseline = ref('')
@@ -555,7 +728,17 @@ function formSnapshot(): string {
       azure_speech_region: azureSpeechRegion.value, siliconflow_key: siliconflowKey.value,
       elevenlabs_key: elevenlabsKey.value, elevenlabs_model: elevenlabsModel.value, mimo_key: mimoKey.value,
       fishspeech_base_url: fishspeechBaseUrl.value, fishspeech_api_key: fishspeechApiKey.value,
-      fishspeech_reference_id: fishspeechReferenceId.value, narration_emotion_tags: narrationEmotionTags.value,
+      fishspeech_reference_id: fishspeechReferenceId.value, gemini_key: geminiTtsKey.value,
+      volcengine_app_id: volcengineAppId.value, volcengine_access_token: volcengineToken.value,
+      volcengine_cluster: volcengineCluster.value, xfyun_app_id: xfyunAppId.value,
+      xfyun_api_key: xfyunApiKey.value, xfyun_api_secret: xfyunApiSecret.value,
+      narration_emotion_tags: narrationEmotionTags.value,
+    },
+    {
+      // 模型角色（文本/视觉/TTS，留空继承）
+      text: { provider: textModelProvider.value, api_key: textModelApiKey.value, base_url: textModelBaseUrl.value, model: textModelModel.value },
+      vision: { provider: visionModelProvider.value, api_key: visionModelApiKey.value, base_url: visionModelBaseUrl.value, model: visionModelModel.value },
+      tts: { provider: ttsRoleProvider.value, voice: ttsRoleVoice.value, rate: Number(ttsRoleRate.value) || 0 },
     },
     { pexels_api_key: pexelsApiKey.value, pixabay_api_key: pixabayApiKey.value, coverr_api_key: coverrApiKey.value },
     {
@@ -566,8 +749,14 @@ function formSnapshot(): string {
       vidu_video_api_key: viduVideoApiKey.value, vidu_video_model: viduVideoModel.value,
       video_gen_timeout: videoGenTimeout.value,
     },
-    { path: ffmpegPath.value, threads: ffmpegThreads.value },
-    { storage_path: storagePath.value, concurrent_tasks: concurrentTasks.value },
+    { path: ffmpegPath.value },
+    {
+      storage_path: storagePath.value,
+      concurrent_tasks: concurrentTasks.value,
+      video_codec: videoCodec.value,
+      video_crf: videoCrf.value,
+      video_preset: videoPreset.value,
+    },
   ])
 }
 const isDirty = computed(() => formSnapshot() !== savedBaseline.value)
@@ -600,6 +789,25 @@ async function onSave() {
       secret_key: llmSecretKey.value,
       account_id: llmAccountId.value,
     })
+    configStore.updateModelsConfig({
+      text: {
+        provider: textModelProvider.value,
+        api_key: textModelApiKey.value,
+        base_url: textModelBaseUrl.value,
+        model: textModelModel.value,
+      },
+      vision: {
+        provider: visionModelProvider.value,
+        api_key: visionModelApiKey.value,
+        base_url: visionModelBaseUrl.value,
+        model: visionModelModel.value,
+      },
+      tts: {
+        provider: ttsRoleProvider.value,
+        voice: ttsRoleVoice.value,
+        rate: Number(ttsRoleRate.value) || 0,
+      },
+    })
     configStore.updateTtsConfig({
       provider: ttsProvider.value,
       azure_speech_key: azureSpeechKey.value,
@@ -611,6 +819,13 @@ async function onSave() {
       fishspeech_base_url: fishspeechBaseUrl.value,
       fishspeech_api_key: fishspeechApiKey.value,
       fishspeech_reference_id: fishspeechReferenceId.value,
+      gemini_key: geminiTtsKey.value,
+      volcengine_app_id: volcengineAppId.value,
+      volcengine_access_token: volcengineToken.value,
+      volcengine_cluster: volcengineCluster.value,
+      xfyun_app_id: xfyunAppId.value,
+      xfyun_api_key: xfyunApiKey.value,
+      xfyun_api_secret: xfyunApiSecret.value,
     })
     configStore.updateStockConfig({
       pexels_api_key: pexelsApiKey.value,
@@ -629,12 +844,14 @@ async function onSave() {
     })
     configStore.updateFfmpegConfig({
       path: ffmpegPath.value,
-      threads: ffmpegThreads.value,
     })
     configStore.updateAppConfig({
       storage_path: storagePath.value,
       concurrent_tasks: concurrentTasks.value,
       narration_emotion_tags: narrationEmotionTags.value,
+      video_codec: videoCodec.value,
+      video_crf: videoCrf.value,
+      video_preset: videoPreset.value,
     })
     const ok = await configStore.save()
     if (ok) {
@@ -888,5 +1105,30 @@ html:not(.dark) .save-bar {
 .env-hint {
   color: var(--soma-warning);
   font-size: 12px;
+}
+
+/* 字段辅助说明 */
+.form-hint {
+  font-size: 12px;
+  color: var(--soma-text-faint);
+  margin-top: 4px;
+}
+
+/* 模型角色分区 */
+.models-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 16px;
+}
+
+.adv-collapse {
+  border: 1px solid var(--soma-line);
+  border-radius: var(--soma-radius);
+  background: var(--soma-glass);
+  padding: 0 16px;
+}
+
+.models-grid.tts {
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
 }
 </style>

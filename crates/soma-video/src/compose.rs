@@ -52,6 +52,7 @@ impl VideoComposer {
         output_path: &str,
         video_aspect: &VideoAspect,
         max_clip_duration: u32,
+        transition_duration: f32,
         transition_mode: &str,
     ) -> Result<(), SomaError> {
         let audio_duration = self.ffmpeg.get_audio_duration(audio_path)?;
@@ -116,8 +117,7 @@ impl VideoComposer {
             }
         }
 
-        // 对每个片段应用转场特效（none/shuffle 以外跳过）
-        let transition_duration = 1.0;
+        // 对每个片段应用转场特效（none/shuffle 以外跳过）；时长来自任务参数（默认 1.0）
         let ffmpeg_path = &self.ffmpeg.path;
         let codec = &self.ffmpeg.codec;
         if transition_mode != "none" && !transition_mode.is_empty() {
@@ -156,7 +156,7 @@ impl VideoComposer {
                     seg_path,
                     &trans_output,
                     &effective_transition,
-                    transition_duration,
+                    transition_duration as f64,
                     ffmpeg_path,
                     "left",
                     codec,

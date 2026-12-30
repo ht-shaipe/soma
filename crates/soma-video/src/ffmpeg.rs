@@ -13,13 +13,48 @@ use std::time::Duration;
 
 const FFMPEG_TIMEOUT_SECS: u64 = 600;
 
-fn run_with_timeout(cmd: &mut std::process::Command) -> Result<std::process::Output, SomaError> {
+pub fn run_with_timeout(cmd: &mut std::process::Command) -> Result<std::process::Output, SomaError> {
+    run_cmd(cmd, Duration::from_secs(FFMPEG_TIMEOUT_SECS))
+}
+
+/// 按调用方估算的耗时放大超时（如长转场链：单链解码 N 段 + 编码 1 段）
+pub fn run_with_timeout_for(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> Result<std::process::Output, SomaError> {
+    run_cmd(cmd, timeout)
+}
+
+fn run_cmd(
+    cmd: &mut std::process::Command,
+    timeout: Duration,
+) -> Result<std::process::Output, SomaError> {
     let mut child = cmd
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| SomaError::Ffmpeg(format!("ffmpeg spawn failed: {}", e)))?;
 
+<<<<<<< HEAD
+    // spawn 后先接管 stdout/stderr 管道并后台排空：管道写满时子进程会阻塞在
+    // write，wait_timeout 永远等不到退出；提前排空 + 超时路径 join 排空线程
+    // （读至 EOF），保证子进程退出路径不被管道残留阻塞。
+    let out_buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let err_buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let out_handle = child.stdout.take().map(|p| drain_pipe(p, out_buf.clone()));
+    let err_handle = child.stderr.take().map(|p| drain_pipe(p, err_buf.clone()));
+
+    match child.wait_timeout(timeout) {
+        Ok(Some(status)) => {
+            let _ = out_handle.map(|h| h.join());
+            let _ = err_handle.map(|h| h.join());
+            Ok(std::process::Output {
+                status,
+                stdout: out_buf.lock().unwrap().clone(),
+                stderr: err_buf.lock().unwrap().clone(),
+=======
     // 设计决策（为什么）：等待期间必须持续排空管道。若等子进程退出后再
     // wait_with_output，长编码的日志会写满 64KB 管道缓冲，ffmpeg 阻塞在
     // 写 stderr 上永不退出，只能等超时（adrender::run 曾因此死锁 15 分钟）。
@@ -53,21 +88,40 @@ fn run_with_timeout(cmd: &mut std::process::Command) -> Result<std::process::Out
                 status,
                 stdout,
                 stderr,
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
             })
         }
         Ok(None) => {
+            // 超时：kill 后 wait 回收僵尸进程；join 排空线程避免句柄泄漏
             let _ = child.kill();
             let _ = child.wait();
+            let _ = out_handle.map(|h| h.join());
+            let _ = err_handle.map(|h| h.join());
             Err(SomaError::Ffmpeg(format!(
                 "ffmpeg timed out after {}s",
-                FFMPEG_TIMEOUT_SECS
+                timeout.as_secs()
             )))
         }
         Err(e) => {
             let _ = child.kill();
+            let _ = child.wait();
+            let _ = out_handle.map(|h| h.join());
+            let _ = err_handle.map(|h| h.join());
             Err(SomaError::Ffmpeg(format!("ffmpeg wait error: {}", e)))
         }
     }
+}
+
+/// 后台排空管道输出到缓冲（读至 EOF；输出由 run_cmd 汇总回填到 Output）
+fn drain_pipe<P: std::io::Read + Send + 'static>(
+    mut pipe: P,
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = pipe.read_to_end(&mut bytes);
+        *buf.lock().unwrap() = bytes;
+    })
 }
 
 trait ChildWaitTimeout {
@@ -163,6 +217,33 @@ pub struct Ffmpeg {
     pub threads: u32,
     /// 视频编码器名称（如 libx264、h264_nvenc 等）
     pub codec: String,
+    /// 终合成编码 CRF（None = 默认 20；仅 libx264/libx265 软编生效）
+    pub crf: Option<u32>,
+    /// 终合成编码 preset（None = "medium"）
+    pub preset: Option<String>,
+}
+
+/// 默认终合成 CRF（x264 出厂默认 23 偏保守，20 在体积略增下画质明显更好）
+const DEFAULT_FINAL_CRF: u32 = 20;
+/// 中间产物 CRF：近无损高质快编。整条流水线只有终合成一代按"目标参数"编码，
+/// 中间代保持高质量，避免多代重编码的损失累积
+const INTERMEDIATE_CRF: u32 = 16;
+/// 中间产物 preset（快档：中间产物数量多，速度优先）
+const INTERMEDIATE_PRESET: &str = "fast";
+
+/// 构建编码质量参数（仅 libx264/libx265 软编支持 CRF/preset；
+/// 硬件编码器（nvenc/videotoolbox 等）用自身码率控制，注入会报未知参数）
+pub fn crf_quality_args(codec: &str, crf: u32, preset: &str) -> Vec<String> {
+    if codec.starts_with("libx26") {
+        vec![
+            "-crf".to_string(),
+            crf.to_string(),
+            "-preset".to_string(),
+            preset.to_string(),
+        ]
+    } else {
+        Vec::new()
+    }
 }
 
 /// 默认视频编码器：H.264 软编码
@@ -170,6 +251,7 @@ const DEFAULT_CODEC: &str = "libx264";
 /// 支持的视频编码器列表，涵盖软编码和各平台硬编码
 const SUPPORTED_CODECS: &[&str] = &[
     "libx264",
+    "libx265",
     "h264_nvenc",
     "h264_amf",
     "h264_qsv",
@@ -199,7 +281,30 @@ impl Ffmpeg {
             path: path.to_string(),
             threads,
             codec: effective_codec.to_string(),
+            crf: None,
+            preset: None,
         }
+    }
+
+    /// 设置终合成编码质量（来自 [app].video_crf / video_preset）
+    pub fn with_quality(mut self, crf: Option<u32>, preset: Option<String>) -> Self {
+        self.crf = crf;
+        self.preset = preset;
+        self
+    }
+
+    /// 终合成编码质量参数（可配置 CRF/preset）
+    fn final_quality_args(&self) -> Vec<String> {
+        crf_quality_args(
+            &self.codec,
+            self.crf.unwrap_or(DEFAULT_FINAL_CRF).clamp(10, 34),
+            self.preset.as_deref().unwrap_or("medium"),
+        )
+    }
+
+    /// 中间产物编码质量参数（固定近无损 + 快档）
+    fn intermediate_quality_args(&self) -> Vec<String> {
+        crf_quality_args(&self.codec, INTERMEDIATE_CRF, INTERMEDIATE_PRESET)
     }
 
     /// 获取音频文件时长（秒）
@@ -263,7 +368,8 @@ impl Ffmpeg {
         }
         std::fs::write(&concat_list, &content).map_err(SomaError::Io)?;
 
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args([
             "-y",
             "-f",
             "concat",
@@ -273,6 +379,9 @@ impl Ffmpeg {
             "500000",
             "-i",
             concat_list.to_string_lossy().as_ref(),
+        ]);
+        cmd.args(self.intermediate_quality_args());
+        cmd.args([
             "-c:v",
             &self.codec,
             "-threads",
@@ -280,7 +389,8 @@ impl Ffmpeg {
             "-pix_fmt",
             "yuv420p",
             output_file,
-        ]))?;
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
 
         // 拼接完成后删除临时列表文件
         let _ = std::fs::remove_file(&concat_list);
@@ -308,7 +418,8 @@ impl Ffmpeg {
         output_file: &str,
         concat_list: &Path,
     ) -> Result<(), SomaError> {
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args([
             "-y",
             "-f",
             "concat",
@@ -316,6 +427,9 @@ impl Ffmpeg {
             "0",
             "-i",
             concat_list.to_string_lossy().as_ref(),
+        ]);
+        cmd.args(crf_quality_args(DEFAULT_CODEC, INTERMEDIATE_CRF, INTERMEDIATE_PRESET));
+        cmd.args([
             "-c:v",
             DEFAULT_CODEC,
             "-threads",
@@ -323,16 +437,17 @@ impl Ffmpeg {
             "-pix_fmt",
             "yuv420p",
             output_file,
-        ]))?;
-        // 清理临时列表文件
-        let _ = std::fs::remove_file(concat_list);
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             return Err(SomaError::Ffmpeg(format!(
                 "ffmpeg concat fallback failed: {}",
-                stderr
+                stderr.chars().take(500).collect::<String>()
             )));
         }
+        // 拼接完成后才清理临时列表文件（失败时保留以便排查）
+        let _ = std::fs::remove_file(concat_list);
         Ok(())
     }
 
@@ -366,7 +481,8 @@ impl Ffmpeg {
              [blurred][fg]overlay=(W-w)/2:(H-h)/2",
             w = width, h = height
         );
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args([
             "-y",
             "-ss",
             &start.to_string(),
@@ -376,6 +492,9 @@ impl Ffmpeg {
             &duration.to_string(),
             "-vf",
             &vf,
+        ]);
+        cmd.args(self.intermediate_quality_args());
+        cmd.args([
             "-c:v",
             &self.codec,
             "-an",
@@ -384,7 +503,8 @@ impl Ffmpeg {
             "-r",
             &FPS.to_string(),
             output_path,
-        ]))?;
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
 
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
@@ -432,19 +552,18 @@ impl Ffmpeg {
             }
             _ => return Ok(()),
         };
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
-            "-y",
-            "-i",
-            input_path,
-            "-vf",
-            &vf,
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args(["-y", "-i", input_path, "-vf", &vf]);
+        cmd.args(self.intermediate_quality_args());
+        cmd.args([
             "-c:v",
             &self.codec,
             "-an",
             "-pix_fmt",
             "yuv420p",
             output_path,
-        ]))?;
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             return Err(SomaError::Ffmpeg(format!(
@@ -598,6 +717,8 @@ impl Ffmpeg {
         // 编码参数
         cmd_args.push("-c:v".to_string());
         cmd_args.push(self.codec.clone()); // 视频编码器
+        // 终合成：唯一按"目标参数"编码的一代，CRF/preset 可由 [app].video_crf/video_preset 配置
+        cmd_args.extend(self.final_quality_args());
         cmd_args.push("-c:a".to_string());
         cmd_args.push("aac".to_string()); // 音频编码器：AAC
         cmd_args.push("-b:a".to_string());
@@ -670,6 +791,67 @@ impl Ffmpeg {
             .trim()
             .parse::<f64>()
             .map_err(|e| SomaError::Ffmpeg(format!("parse duration failed: {}", e)))
+    }
+
+    /// 从视频中均匀抽取关键帧保存为 JPG 图片
+    ///
+    /// 在视频时间轴上等间隔选取 `count` 个时间点，用 ffmpeg 截取单帧保存到 `output_dir`。
+    /// 返回成功提取的图片路径列表（按时间顺序）。
+    ///
+    /// # 参数
+    /// - `input_path`: 输入视频路径
+    /// - `output_dir`: 图片输出目录
+    /// - `count`: 提取帧数
+    ///
+    /// 返回（采集时刻秒, 图片路径）列表，供多模态分析携带时间标签。
+    pub fn extract_keyframes(
+        &self,
+        input_path: &str,
+        output_dir: &str,
+        count: usize,
+    ) -> Result<Vec<(f64, String)>, SomaError> {
+        let duration = self.get_video_duration(input_path)?;
+        if duration <= 0.0 || count == 0 {
+            return Err(SomaError::Ffmpeg(format!(
+                "无法提取关键帧：时长 {:.1}s，帧数 {}",
+                duration, count
+            )));
+        }
+
+        std::fs::create_dir_all(output_dir).map_err(SomaError::Io)?;
+        let step = duration / (count as f64 + 1.0);
+        let mut keyframes: Vec<(f64, String)> = Vec::new();
+
+        for i in 0..count {
+            let timestamp = step * (i as f64 + 1.0);
+            let output_path = format!("{}/keyframe_{}.jpg", output_dir, i + 1);
+
+            let result = run_with_timeout(std::process::Command::new(&self.path).args([
+                "-y",
+                "-ss",
+                &format!("{:.2}", timestamp),
+                "-i",
+                input_path,
+                "-vframes",
+                "1",
+                "-q:v",
+                "3",
+                "-vf",
+                "scale=768:-1",
+                &output_path,
+            ]))?;
+
+            if result.status.success() && Path::new(&output_path).exists() {
+                keyframes.push(((timestamp * 100.0).round() / 100.0, output_path));
+            } else {
+                log::warn!("关键帧 {} 提取失败（t={:.1}s）", i + 1, timestamp);
+            }
+        }
+
+        if keyframes.is_empty() {
+            return Err(SomaError::Ffmpeg("所有关键帧提取均失败".into()));
+        }
+        Ok(keyframes)
     }
 
     /// 获取视频文件分辨率
@@ -785,7 +967,8 @@ impl Ffmpeg {
         // d=帧数 指定动画总帧数，x/y 居中
         let total_frames = (duration * FPS as f64).ceil() as u32;
         let zoom_expr = format!("min(zoom+0.0005,{:.3})", 1.0 + duration * 0.03);
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args([
             "-y",
             "-loop",
             "1",
@@ -796,6 +979,9 @@ impl Ffmpeg {
                 "zoompan=z='{}':d={}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={}x{}:fps={}",
                 zoom_expr, total_frames, width, height, FPS
             ),
+        ]);
+        cmd.args(self.intermediate_quality_args());
+        cmd.args([
             "-c:v",
             &self.codec,
             "-pix_fmt",
@@ -803,7 +989,8 @@ impl Ffmpeg {
             "-t",
             &duration.to_string(),
             output_path,
-        ]))?;
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             return Err(SomaError::Ffmpeg(format!(
@@ -825,7 +1012,8 @@ impl Ffmpeg {
         watermark_path: &str,
         output_path: &str,
     ) -> Result<(), SomaError> {
-        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.args([
             "-y",
             "-i",
             input_path,
@@ -833,6 +1021,9 @@ impl Ffmpeg {
             watermark_path,
             "-filter_complex",
             "[1:v]format=rgba,colorchannelmixer=aa=0.5[wm];[0:v][wm]overlay=W-w-10:H-h-10",
+        ]);
+        cmd.args(self.intermediate_quality_args());
+        cmd.args([
             "-c:v",
             &self.codec,
             "-pix_fmt",
@@ -840,7 +1031,8 @@ impl Ffmpeg {
             "-c:a",
             "copy",
             output_path,
-        ]))?;
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
             return Err(SomaError::Ffmpeg(format!(
@@ -952,6 +1144,188 @@ impl Ffmpeg {
             )));
         }
         Ok(())
+    }
+
+    /// 对多段音频链式应用 acrossfade 交叉淡化，输出合成音频
+    ///
+    /// 与视频侧 [`soma_video::effects::apply_cross_fade_chain`] 配套：每处接缝
+    /// 缩短 `transition_dur`，与 xfade 的时长语义一致，保证音画同步缩短。
+    /// 单次 filter_complex 全链编码（N 段只编码 1 次），失败降级逐对拼接；单段输入直接复制。
+    pub fn cross_fade_audios(
+        &self,
+        audio_files: &[String],
+        output_file: &str,
+        transition_dur: f64,
+    ) -> Result<(), SomaError> {
+        if audio_files.is_empty() {
+            return Err(SomaError::VideoGen("音频交叉淡化输入为空".into()));
+        }
+        if audio_files.len() == 1 {
+            std::fs::copy(&audio_files[0], output_file)
+                .map_err(|e| SomaError::Ffmpeg(format!("复制音频失败: {}", e)))?;
+            return Ok(());
+        }
+
+        if let Err(e) = self.cross_fade_audios_single_pass(audio_files, output_file, transition_dur)
+        {
+            log::warn!("acrossfade 全链单次编码失败（{}），降级为逐对拼接", e);
+        } else {
+            return Ok(());
+        }
+
+        let output_dir = Path::new(output_file).parent().unwrap_or(Path::new("."));
+        let mut current = audio_files[0].clone();
+
+        for i in 1..audio_files.len() {
+            let is_last = i == audio_files.len() - 1;
+            let output_path = if is_last {
+                output_file.to_string()
+            } else {
+                output_dir
+                    .join(format!("afade_temp_{}.mp3", i))
+                    .to_string_lossy()
+                    .to_string()
+            };
+
+            let result = run_with_timeout(std::process::Command::new(&self.path).args([
+                "-y",
+                "-i",
+                &current,
+                "-i",
+                &audio_files[i],
+                "-filter_complex",
+                &format!("[0:a][1:a]acrossfade=d={}:c1=tri:c2=tri[a]", transition_dur),
+                "-map",
+                "[a]",
+                "-c:a",
+                "libmp3lame",
+                "-q:a",
+                "2",
+                output_path.as_str(),
+            ]))?;
+
+            if !result.status.success() {
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                return Err(SomaError::Ffmpeg(format!(
+                    "ffmpeg acrossfade {}/{} failed: {}",
+                    i,
+                    audio_files.len() - 1,
+                    stderr.chars().take(500).collect::<String>()
+                )));
+            }
+
+            // 清理上一轮中间文件（保留最终输出）
+            if i > 1 {
+                let prev_temp = output_dir
+                    .join(format!("afade_temp_{}.mp3", i - 1))
+                    .to_string_lossy()
+                    .to_string();
+                let _ = std::fs::remove_file(&prev_temp);
+            }
+
+            current = output_path;
+        }
+        Ok(())
+    }
+
+    /// acrossfade 全链单次编码：N 段音频一条 filter_complex 只编码 1 次
+    fn cross_fade_audios_single_pass(
+        &self,
+        audio_files: &[String],
+        output_file: &str,
+        transition_dur: f64,
+    ) -> Result<(), SomaError> {
+        let mut cmd = std::process::Command::new(&self.path);
+        cmd.arg("-y");
+        for a in audio_files {
+            cmd.args(["-i", a]);
+        }
+        // 链式 acrossfade：[0:a][1:a]acrossfade→[a1]; [a1][2:a]acrossfade→[a2]; …
+        let mut filter = String::new();
+        for k in 1..audio_files.len() {
+            let in_label = if k == 1 {
+                "[0:a]".to_string()
+            } else {
+                format!("[a{}]", k - 1)
+            };
+            let out_label = if k == audio_files.len() - 1 {
+                "[aout]".to_string()
+            } else {
+                format!("[a{}]", k)
+            };
+            if !filter.is_empty() {
+                filter.push(';');
+            }
+            filter.push_str(&format!(
+                "{}[{}:a]acrossfade=d={:.3}:c1=tri:c2=tri{}",
+                in_label, k, transition_dur, out_label
+            ));
+        }
+        cmd.args([
+            "-filter_complex",
+            &filter,
+            "-map",
+            "[aout]",
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            output_file,
+        ]);
+        let result = run_with_timeout(&mut cmd)?;
+        if !result.status.success() {
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            return Err(SomaError::Ffmpeg(format!(
+                "ffmpeg acrossfade chain failed: {}",
+                stderr.chars().take(500).collect::<String>()
+            )));
+        }
+        Ok(())
+    }
+
+    /// 对音频做 atempo 变速（保持音调），原地覆盖并返回新时长（秒）
+    ///
+    /// 用于旁白音频超出画面时长时的轻微加速（ratio ≤ 1.15），避免画面冻结帧。
+    /// atempo 单实例支持 0.5~2.0，超范围由调用方 clamp。
+    pub fn atempo_audio(&self, audio_path: &str, ratio: f64) -> Result<f64, SomaError> {
+        let ratio = ratio.clamp(0.5, 2.0);
+        // 临时文件名基于原文件名构造（不假设扩展名是 .mp3）
+        let path = std::path::Path::new(audio_path);
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("mp3");
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tmp = path
+            .with_file_name(format!("{stem}_tempo.{ext}"))
+            .to_string_lossy()
+            .into_owned();
+        let result = run_with_timeout(std::process::Command::new(&self.path).args([
+            "-y",
+            "-i",
+            audio_path,
+            "-filter:a",
+            &format!("atempo={:.4}", ratio),
+            "-c:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            tmp.as_str(),
+        ]))?;
+
+        if !result.status.success() {
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            return Err(SomaError::Ffmpeg(format!(
+                "ffmpeg atempo failed: {}",
+                stderr.chars().take(300).collect::<String>()
+            )));
+        }
+        std::fs::rename(&tmp, audio_path).map_err(SomaError::Io)?;
+        self.get_audio_duration(audio_path)
     }
 }
 

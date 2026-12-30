@@ -663,12 +663,53 @@ pub fn generate_audio_to(
     output_path: &str,
     conf: &crate::Config,
 ) -> Result<(String, f64), SomaError> {
+    // 音色/引擎/语速三级优先级：任务参数 → [models.tts] 全局默认 → 引擎缺省
+    // 注意"未指定"必须看原始 Option：getter 带默认值（tts_provider→"edge"、voice_rate→1.0），
+    // 用 getter 判断 is_empty/<=0 恒为假，会让 [models.tts] 全局默认永远不生效
+    let voice = params
+        .voice_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            conf.app
+                .models
+                .tts
+                .voice
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("zh-CN-XiaoxiaoNeural");
+    let tts_provider = params
+        .tts_provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            conf.app
+                .models
+                .tts
+                .provider
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .unwrap_or("");
+    // 语速：前端表单默认发 1.0（中性值），1.0 视为"未指定"以让全局默认生效；
+    // 用户在任务表单显式选了非 1.0 语速时任务参数优先
+    let voice_rate = params
+        .voice_rate
+        .filter(|r| *r > 0.0 && (*r - 1.0).abs() > f32::EPSILON)
+        .or_else(|| conf.app.models.tts.rate.filter(|r| *r > 0.0))
+        .unwrap_or(1.0);
+
     let result = soma_feature::features::tts::synthesize_to(
         &conf.app,
         script,
-        params.get_voice_name(),
-        params.get_voice_rate(),
-        params.get_tts_provider(),
+        voice,
+        voice_rate,
+        tts_provider,
         params.clone_reference_audio.as_deref().unwrap_or(""),
         params.clone_reference_text.as_deref().unwrap_or(""),
         params.clone_model.as_deref().unwrap_or(""),
@@ -676,7 +717,11 @@ pub fn generate_audio_to(
         output_path,
     );
     result.inspect_err(|_e| {
-        state::update_task(task_id, Some(TaskStatus::Failed.as_i32()), None);
+        // 仅回写普通视频任务库：混剪/数字人等复用此函数的任务由各自的任务层兜底标记失败，
+        // 向不存在的视频任务行写入是错库副作用
+        if state::get_task(task_id).is_some() {
+            state::update_task(task_id, Some(TaskStatus::Failed.as_i32()), None);
+        }
     })
 }
 

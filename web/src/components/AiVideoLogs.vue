@@ -4,16 +4,18 @@
       AI 视频生成日志
       <el-tag size="small" type="info">{{ successCount }}/{{ logs.length }} 成功</el-tag>
     </div>
-    <div class="ai-video-logs-list">
-      <div v-for="log in logs" :key="log.scene_id" class="ai-video-log-item">
-        <div class="ai-video-log-header">
-          <el-tag :type="statusTagType(log.status)" size="small">#{{ log.scene_id }}</el-tag>
-          <span class="ai-video-log-status">{{ statusLabel(log.status) }}</span>
+    <el-scrollbar max-height="320px">
+      <div class="ai-video-logs-list">
+        <div v-for="log in logs" :key="log.scene_id" class="ai-video-log-item">
+          <div class="ai-video-log-header">
+            <el-tag :type="statusTagType(log.status)" size="small">#{{ log.scene_id }}</el-tag>
+            <span class="ai-video-log-status">{{ statusLabel(log.status) }}</span>
+          </div>
+          <div class="ai-video-log-prompt">{{ log.prompt }}</div>
+          <div v-if="log.message" class="ai-video-log-message">{{ log.message }}</div>
         </div>
-        <div class="ai-video-log-prompt">{{ log.prompt }}</div>
-        <div v-if="log.message" class="ai-video-log-message">{{ log.message }}</div>
       </div>
-    </div>
+    </el-scrollbar>
   </div>
 </template>
 
@@ -68,8 +70,6 @@ function statusLabel(status: string) {
 }
 
 .ai-video-logs-list {
-  max-height: 320px;
-  overflow-y: auto;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 4px;
   padding: 4px 0;

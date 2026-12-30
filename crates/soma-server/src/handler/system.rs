@@ -98,9 +98,14 @@ async fn preflight() -> Result<Value> {
     };
 
     // 各服务密钥状态（只报告配置与否，不校验有效性）
-    let llm_provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
-    let llm_key = get_llm_key(&conf, llm_provider);
-    let llm_ok = !llm_key.is_empty();
+    // 文本模型密钥检测走 [models.text] 角色配置（回退 [app] 全局设置）；
+    // 免密钥提供商（本地/免费服务）无需 Key，直接视为已配置
+    let llm_endpoint = soma_feature::llm::resolve_text_model(None, &conf.app);
+    let keyless_provider = matches!(
+        llm_endpoint.provider.as_str(),
+        "ollama" | "g4f" | "pollinations"
+    );
+    let llm_ok = keyless_provider || !llm_endpoint.api_key.is_empty();
     let pexels_ok = conf
         .app
         .app
@@ -108,9 +113,28 @@ async fn preflight() -> Result<Value> {
         .as_ref()
         .map(|v| v.iter().any(|k| !k.is_empty()))
         .unwrap_or(false);
-    let aivideo_ok = conf.app.app.zhipu_video_api_key.is_some()
-        || conf.app.app.kling_access_key.is_some()
-        || conf.app.app.minimax_video_api_key.is_some();
+    // 空串 key 视为未配置（Some("") 不能算已配置）
+    let aivideo_ok = conf
+        .app
+        .app
+        .zhipu_video_api_key
+        .as_deref()
+        .map(|k| !k.trim().is_empty())
+        .unwrap_or(false)
+        || conf
+            .app
+            .app
+            .kling_access_key
+            .as_deref()
+            .map(|k| !k.trim().is_empty())
+            .unwrap_or(false)
+        || conf
+            .app
+            .app
+            .minimax_video_api_key
+            .as_deref()
+            .map(|k| !k.trim().is_empty())
+            .unwrap_or(false);
 
     let checks = [
         check!(
@@ -137,7 +161,7 @@ async fn preflight() -> Result<Value> {
             llm_ok,
             format!(
                 "提供商 {}，{}",
-                llm_provider,
+                soma_feature::llm::resolve_text_model(None, &conf.app).provider,
                 if llm_ok { "已配置" } else { "未配置" }
             ),
             "系统设置 → LLM 配置 中填入 API Key"
@@ -183,36 +207,6 @@ async fn preflight() -> Result<Value> {
             "name": name, "ok": ok, "detail": detail, "hint": hint, "optional": optional,
         })).collect::<Vec<_>>(),
     }))
-}
-
-/// 读取当前 LLM 提供商对应的 API Key（与 handler/config.rs 的路由规则一致）
-fn get_llm_key(conf: &Config, provider: &str) -> String {
-    let a = &conf.app.app;
-    match provider {
-        "openai" => a.openai_api_key.as_deref().unwrap_or(""),
-        "deepseek" => a.deepseek_api_key.as_deref().unwrap_or(""),
-        "qwen" => a.qwen_api_key.as_deref().unwrap_or(""),
-        "moonshot" | "kimi" => a.moonshot_api_key.as_deref().unwrap_or(""),
-        "zhipu" => a.zhipu_api_key.as_deref().unwrap_or(""),
-        "doubao" => a.doubao_api_key.as_deref().unwrap_or(""),
-        "hunyuan" => a.hunyuan_api_key.as_deref().unwrap_or(""),
-        "wenxin" => a.wenxin_api_key.as_deref().unwrap_or(""),
-        "xunfei" => a.xunfei_api_key.as_deref().unwrap_or(""),
-        "minimax" => a.minimax_api_key.as_deref().unwrap_or(""),
-        "groq" => a.groq_api_key.as_deref().unwrap_or(""),
-        "grok" => a.grok_api_key.as_deref().unwrap_or(""),
-        "gemini" => a.gemini_api_key.as_deref().unwrap_or(""),
-        "azure" => a.azure_api_key.as_deref().unwrap_or(""),
-        "mimo" => a.mimo_api_key.as_deref().unwrap_or(""),
-        "modelscope" => a.modelscope_api_key.as_deref().unwrap_or(""),
-        "aihubmix" => a.aihubmix_api_key.as_deref().unwrap_or(""),
-        "evolink" => a.evolink_api_key.as_deref().unwrap_or(""),
-        "aiml" | "aimlapi" => a.aimlapi_api_key.as_deref().unwrap_or(""),
-        "litellm" => a.oneapi_api_key.as_deref().unwrap_or(""),
-        "ollama" | "g4f" | "pollinations" => "ok", // 免密钥提供商
-        _ => "",
-    }
-    .to_string()
 }
 
 #[cfg(test)]

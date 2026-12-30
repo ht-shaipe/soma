@@ -11,6 +11,47 @@ use soma_core::models::SubtitleCue;
 use soma_core::utils;
 use std::path::Path;
 
+/// 确保父进程的 fd 0/1/2（stdin/stdout/stderr）有效。
+///
+/// 从 GUI 环境（如 Tauri 打包应用、launchd）启动时，父进程的标准流可能已关闭，
+/// 导致子进程中的 Python 解释器在 `init_sys_streams` 阶段崩溃
+/// （`OSError: [Errno 9] Bad file descriptor`）。
+/// 此函数检测无效的 fd 并用 `/dev/null` 修复，仅覆盖无效项。
+#[cfg(unix)]
+pub fn ensure_std_fds_valid() {
+    use std::os::unix::io::AsRawFd;
+
+    let null = match std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/null")
+    {
+        Ok(f) => f,
+        Err(_) => return,
+    };
+    let null_fd = null.as_raw_fd();
+
+    for fd in 0..=2i32 {
+        if fd == null_fd {
+            continue;
+        }
+        unsafe {
+            if libc::fcntl(fd, libc::F_GETFD) == -1 {
+                libc::dup2(null_fd, fd);
+            }
+        }
+    }
+
+    if null_fd > 2 {
+        drop(null);
+    } else {
+        std::mem::forget(null);
+    }
+}
+
+#[cfg(not(unix))]
+pub fn ensure_std_fds_valid() {}
+
 /// EdgeTTS 语音合成器
 ///
 /// 通过调用系统安装的 `edge-tts` CLI 工具完成语音合成。
@@ -60,7 +101,11 @@ impl SomaTtsProvider for EdgeTts {
 
         // 调用 edge-tts 命令行工具进行语音合成
         let output_str = output_path.to_string_lossy().to_string();
+        ensure_std_fds_valid();
         let result = tokio::process::Command::new("edge-tts")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
             .args([
                 "--voice",
                 &voice_name,
@@ -78,6 +123,17 @@ impl SomaTtsProvider for EdgeTts {
 
         if !result.status.success() {
             let stderr = String::from_utf8_lossy(&result.stderr);
+<<<<<<< HEAD
+            // NoAudioReceived：纯英文等音色读不了不匹配语言的文本（如中文文本配 en-US 音色），
+            // 映射为可读的提示而非整段 Python traceback
+            if stderr.contains("NoAudioReceived") {
+                return Err(SomaError::Tts(format!(
+                    "音色 {} 无法朗读该文本（语言不匹配或音色不可用），请换用对应语言的音色或文本",
+                    voice_name
+                )));
+            }
+            return Err(SomaError::Tts(format!("edge-tts failed: {}", stderr)));
+=======
             // Python traceback 的关键信息（异常类型+消息）在末尾，头部是调用栈噪音；
             // 整段塞进渲染错误会被 one_line 的 600 字符截断把根因切掉（2026-12-29 排障）
             let tail: Vec<&str> = stderr
@@ -88,6 +144,7 @@ impl SomaTtsProvider for EdgeTts {
                 .collect();
             let summary = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
             return Err(SomaError::Tts(format!("edge-tts failed: {}", summary)));
+>>>>>>> 89a649c17cd1026e331d4751232adb0706d7da20
         }
 
         // 获取音频时长并生成字幕时间轴
@@ -200,7 +257,7 @@ pub fn generate_subtitle_cues_from_text(text: &str, audio_duration: f64) -> Vec<
         return vec![SubtitleCue {
             index: 1,
             start_ms: 0,
-            end_ms: (audio_duration * 10000.0) as u64,
+            end_ms: (audio_duration * 1000.0) as u64,
             text: text.to_string(),
         }];
     }
@@ -281,4 +338,36 @@ pub fn generate_subtitle_cues_from_text(text: &str, audio_duration: f64) -> Vec<
 /// - `output_path` - SRT 文件输出路径
 pub fn create_subtitle_file(cues: &[SubtitleCue], output_path: &str) -> Result<(), SomaError> {
     crate::subtitle::create_subtitle_file(cues, output_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 无分句内容（纯标点）时，整段文本单条 cue，时间为音频总时长（毫秒）
+    #[test]
+    fn empty_sentences_covers_full_duration() {
+        let cues = generate_subtitle_cues_from_text("。！？", 5.0);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].start_ms, 0);
+        assert_eq!(cues[0].end_ms, 5000);
+    }
+
+    /// 无标点文本作为整句，时间轴覆盖完整音频时长
+    #[test]
+    fn no_punctuation_single_cue() {
+        let cues = generate_subtitle_cues_from_text("你好世界", 8.0);
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].text, "你好世界");
+        assert_eq!(cues[0].end_ms, 8000);
+    }
+
+    /// 多句文本按字符比例分配时间轴，首句从 0 开始、末句不超过总时长
+    #[test]
+    fn multi_sentence_allocation() {
+        let cues = generate_subtitle_cues_from_text("第一句话。第二句话。第三句话。", 9.0);
+        assert_eq!(cues.len(), 3);
+        assert_eq!(cues[0].start_ms, 0);
+        assert_eq!(cues[2].end_ms, 9000);
+    }
 }

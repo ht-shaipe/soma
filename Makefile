@@ -56,12 +56,12 @@ install-tauri: ## Install Tauri CLI
 # ==================== Desktop App (Tauri) ====================
 
 ## dev-tauri: Start Tauri desktop app in development mode
-dev-tauri: check-storage ## Start Tauri desktop app (dev mode)
+dev-tauri: check-storage build-frontend ## Start Tauri desktop app (dev mode)
 	@echo "$(COLOR_GREEN)>>> Starting Soma desktop app...$(COLOR_RESET)"
 	cargo tauri dev
 
 ## build-tauri: Build Tauri desktop app for production
-build-tauri: ## Build desktop app for distribution
+build-tauri: build-frontend ## Build desktop app for distribution
 	@echo "$(COLOR_GREEN)>>> Building desktop app...$(COLOR_RESET)"
 	cargo tauri build
 
@@ -73,10 +73,10 @@ app: build-frontend ## Package desktop app and install to /Applications
 	@rm -rf /Applications/Soma.app
 	@cp -R target/release/bundle/macos/Soma.app /Applications/
 	@echo "$(COLOR_GREEN)>>> 已安装到 /Applications/Soma.app（启动台/聚焦搜索 Soma）$(COLOR_RESET)"
-	@echo "$(COLOR_YELLOW)提示：首次打开若提示未公证，右键 → 打开 即可$(COLOR_RESET)
+	@echo "$(COLOR_YELLOW)提示：首次打开若提示未公证，右键 → 打开 即可$(COLOR_RESET)"
 
 ## dev-tauri-debug: Start Tauri desktop app in debug mode (faster build)
-dev-tauri-debug: check-storage ## Start Tauri desktop app (debug mode)
+dev-tauri-debug: check-storage build-frontend ## Start Tauri desktop app (debug mode)
 	@echo "$(COLOR_GREEN)>>> Starting Soma desktop app (debug)...$(COLOR_RESET)"
 	cargo tauri dev --debug
 
@@ -91,12 +91,12 @@ dev: ## Start development servers (backend + frontend)
 	@$(MAKE) -j 2 dev-backend dev-frontend
 
 ## dev-backend: Start Rust backend only (development mode)
-dev-backend: check-storage ## Start backend development server
+dev-backend: check-storage free-backend-port ## Start backend development server
 	@echo "$(COLOR_GREEN)>>> Starting backend on port $(BACKEND_PORT)...$(COLOR_RESET)"
 	cargo run -p soma-server
 
 ## dev-frontend: Start Vue frontend only (Vite dev server)
-dev-frontend: ## Start frontend Vite dev server
+dev-frontend: free-frontend-port ## Start frontend Vite dev server
 	@echo "$(COLOR_GREEN)>>> Starting frontend on port $(FRONTEND_PORT)...$(COLOR_RESET)"
 	cd $(WEB_DIR) && npm run dev
 
@@ -150,11 +150,36 @@ lint: ## Run clippy linter
 check-storage:
 	@mkdir -p $(STORAGE_DIR)/songs $(STORAGE_DIR)/fonts $(STORAGE_DIR)/cache_videos
 
+# 端口占用时自动结束旧进程（重启 dev 前置步骤）：先 TERM 优雅退出，等待释放，仍占用则 KILL
+free-backend-port:
+	@pid=$$(lsof -tiTCP:$(BACKEND_PORT) -sTCP:LISTEN 2>/dev/null); \
+	if [ -n "$$pid" ]; then \
+		echo "$(COLOR_YELLOW)>>> 端口 $(BACKEND_PORT) 被旧进程占用 (PID: $$pid)，自动结束$(COLOR_RESET)"; \
+		kill $$pid 2>/dev/null || true; \
+		i=0; \
+		while [ $$i -lt 10 ] && lsof -tiTCP:$(BACKEND_PORT) -sTCP:LISTEN >/dev/null 2>&1; do \
+			sleep 0.5; i=$$((i+1)); \
+		done; \
+		kill -9 $$pid 2>/dev/null || true; \
+	fi
+
+free-frontend-port:
+	@pid=$$(lsof -tiTCP:$(FRONTEND_PORT) -sTCP:LISTEN 2>/dev/null); \
+	if [ -n "$$pid" ]; then \
+		echo "$(COLOR_YELLOW)>>> 端口 $(FRONTEND_PORT) 被旧进程占用 (PID: $$pid)，自动结束$(COLOR_RESET)"; \
+		kill $$pid 2>/dev/null || true; \
+		i=0; \
+		while [ $$i -lt 10 ] && lsof -tiTCP:$(FRONTEND_PORT) -sTCP:LISTEN >/dev/null 2>&1; do \
+			sleep 0.5; i=$$((i+1)); \
+		done; \
+		kill -9 $$pid 2>/dev/null || true; \
+	fi
+
 .PHONY: help install install-backend install-frontend install-tauri \
 		dev-tauri build-tauri dev-tauri-debug \
 		dev dev-backend dev-frontend \
 		build build-backend build-frontend prod run \
-		clean check test fmt lint check-storage
+		clean check test fmt lint check-storage free-backend-port free-frontend-port
 
 
 ifneq ($(filter git,$(MAKECMDGOALS)),)
