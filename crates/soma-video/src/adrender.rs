@@ -532,6 +532,10 @@ pub fn mix_audio(
 /// Stage C：视频流 copy 封装音频，不做二次编码
 pub fn mux(ff: &Ffmpeg, video: &str, audio: &str, output: &str) -> Result<(), SomaError> {
     ensure_parent(output)?;
+    // aac LC 编码器在 pcm→aac 转换时会引入 inter-sample peaks，
+    // 把混音 wav 的 -1.5 dB 峰值推到 0 dB（满幅削波），QC「峰值 ≤ -1.0 dBFS」断言拦截。
+    // 修复：aac 编码前加 alimiter 砖墙限幅到 -3 dB（0.708 线性值），
+    // 给 aac 编码留 2 dB 余量，最终成片峰值约 -1.0~-2.0 dB。
     let args: Vec<String> = vec![
         "-y".into(),
         "-i".into(),
@@ -544,6 +548,8 @@ pub fn mux(ff: &Ffmpeg, video: &str, audio: &str, output: &str) -> Result<(), So
         "1:a:0".into(),
         "-c:v".into(),
         "copy".into(),
+        "-af".into(),
+        "alimiter=limit=0.708:level=false".into(),
         "-c:a".into(),
         "aac".into(),
         "-b:a".into(),

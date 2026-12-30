@@ -20,11 +20,12 @@ use actix_multipart::Multipart;
 use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
-    auto_clip_video_if_too_long, check_readiness, compliance_forbidden_note, count_copy_chars,
-    find_compliance_violation, normalize_group_label, render_copy_with_facts, render_prompt,
-    transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback,
-    ProjectMaterial, ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED,
-    SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
+    auto_clip_video_if_too_long, auto_loop_video_if_too_short, check_readiness,
+    compliance_forbidden_note, count_copy_chars, find_compliance_violation,
+    normalize_group_label, render_copy_with_facts, render_prompt, transcode_image_to_jpeg,
+    validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback, ProjectMaterial,
+    ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED,
+    SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
     SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT,
     STATUS_DONE, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
     VALIDATION_REJECT, VALIDATION_WARN,
@@ -627,28 +628,52 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
 
     // 视频：超长自动截取到 max_duration（2026-12-29：用户上传实拍常超 3.5~7 秒约束）
     // ffmpeg -c copy 不重编码，秒级完成；截取失败不阻断，交由 validate reject 透出真实原因
-    let mut auto_clipped_note: Option<String> = None;
+    // 视频时长自适应：超长截取 + 过短循环（2026-12-29）
+    // 超长：auto_clip_video_if_too_long（-c copy 截前 N 秒，秒级完成）
+    // 过短：auto_loop_video_if_too_short（-stream_loop -1 -t N 重编码循环，几秒完成）
+    // 两步顺序执行：先截超长，再补过短；任意一步失败原样返回交由 validate_media 拒收
+    let mut auto_notes: Vec<String> = Vec::new();
     let validate_path = if slot_kind == SLOT_KIND_VIDEO {
+        let mut p = file_path.clone();
         if let Some(max_dur) = rules.max_duration_secs {
-            let p = file_path.clone();
-            match web::block(move || auto_clip_video_if_too_long(&p, max_dur)).await {
-                Ok(Ok((final_path, clipped, orig_dur))) => {
-                    if clipped {
-                        let orig = orig_dur.map(|d| (d * 10.0).round() / 10.0).unwrap_or(0.0);
-                        let clip_secs = max_dur.ceil() as u64;
-                        auto_clipped_note = Some(format!(
-                            "原视频约 {} 秒，已自动截取前 {} 秒",
-                            orig, clip_secs
-                        ));
-                        log::info!("视频自动截取：{} → 前{}秒", orig, clip_secs);
-                    }
-                    final_path
-                }
-                _ => file_path.clone(),
+            let src = p.clone();
+            let fallback = src.clone();
+            let (final_path, clipped, orig_dur) =
+                match web::block(move || auto_clip_video_if_too_long(&src, max_dur)).await {
+                    Ok(Ok(r)) => r,
+                    _ => (fallback, false, None),
+                };
+            if clipped {
+                let orig = orig_dur.map(|d| (d * 10.0).round() / 10.0).unwrap_or(0.0);
+                let clip_secs = max_dur.ceil() as u64;
+                auto_notes.push(format!(
+                    "原视频约 {} 秒，已自动截取前 {} 秒",
+                    orig, clip_secs
+                ));
+                log::info!("视频自动截取：{} → 前{}秒", orig, clip_secs);
             }
-        } else {
-            file_path.clone()
+            p = final_path;
         }
+        if let Some(min_dur) = rules.min_duration_secs {
+            let src = p.clone();
+            let fallback = src.clone();
+            let (final_path, looped, orig_dur) =
+                match web::block(move || auto_loop_video_if_too_short(&src, min_dur)).await {
+                    Ok(Ok(r)) => r,
+                    _ => (fallback, false, None),
+                };
+            if looped {
+                let orig = orig_dur.map(|d| (d * 10.0).round() / 10.0).unwrap_or(0.0);
+                let target_secs = min_dur.ceil() as u64;
+                auto_notes.push(format!(
+                    "原视频约 {} 秒，已自动循环到 {} 秒",
+                    orig, target_secs
+                ));
+                log::info!("视频自动循环：{} → {}秒", orig, target_secs);
+            }
+            p = final_path;
+        }
+        p
     } else {
         file_path.clone()
     };
@@ -668,10 +693,11 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
                     .unwrap_or(HttpResponse::BadRequest().finish())
             }
         };
-    // 截取提示追加到 validation message（让用户看到"已截取"+ 校验结果）
-    if let Some(note) = &auto_clipped_note {
+    // 截取/循环提示追加到 validation message（让用户看到"已截取/已循环"+ 校验结果）
+    if !auto_notes.is_empty() {
+        let note = auto_notes.join("；");
         validation.message = if validation.message.is_empty() {
-            note.clone()
+            note
         } else {
             format!("{}；{}", note, validation.message)
         };
@@ -834,16 +860,9 @@ async fn shotlist_get(param: &RequestParameter) -> Result<Value> {
     let materials =
         ad_store::with_ad_store(|s| s.list_materials(&id)).map_err(|e| error!("{}", e))?;
 
-    // 当前版本 = 该槽位最新一条非拒收记录（§2.3）
+    // 当前版本 = 该槽位最新一条非拒收记录（§2.3）；照片槽跨段复用（2026-12-30 拍板）
     let current_of = |seg_key: &str, slot: &str| -> Option<&ProjectMaterial> {
-        materials
-            .iter()
-            .filter(|m| {
-                m.segment_key == seg_key
-                    && m.slot_code == slot
-                    && m.validation.status != VALIDATION_REJECT
-            })
-            .max_by(|a, b| a.created_at.cmp(&b.created_at))
+        soma_core::workorder::current_slot_material(&materials, seg_key, slot, true)
     };
 
     // 组序按模板出现顺序
@@ -1329,7 +1348,8 @@ async fn copy_apply_preset(param: &RequestParameter) -> Result<Value> {
     let preset = ad_store::with_ad_store(|s| s.get_copy_preset(&preset_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("台词库 {} 不存在", preset_id))?;
-    if preset.template_id != project.template_id {
+    // 用 effective_template 返回的 id（已过 alias 转换）比较，兼容旧项目 template_id 仍是旧 id 的情况
+    if preset.template_id != template.id {
         return Err(error!("该台词库不属于当前工作单的模板"));
     }
     let applied = apply_preset_to_project(&mut project, &preset, &template);
@@ -1669,14 +1689,13 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         // 槽位当前版本素材（与拍摄清单同口径：最新一条非拒收）
         let mut slots_json: Vec<Value> = Vec::new();
         for slot in &seg.material_slots {
-            let cur = materials
-                .iter()
-                .filter(|m| {
-                    m.segment_key == seg.key
-                        && m.slot_code == slot.code
-                        && m.validation.status != VALIDATION_REJECT
-                })
-                .max_by(|a, b| a.created_at.cmp(&b.created_at));
+            // 照片槽跨段复用（2026-12-30 拍板）；视频槽保持段专属
+            let cur = soma_core::workorder::current_slot_material(
+                &materials,
+                &seg.key,
+                &slot.code,
+                slot.kind == SLOT_KIND_PHOTO,
+            );
             if cur.is_none() {
                 blockers.push(format!("段「{}」槽位「{}」缺素材", seg.title, slot.label));
             }

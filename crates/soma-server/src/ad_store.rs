@@ -160,18 +160,47 @@ impl AdStore {
         // T7 v1.4.12（2026-12-29）：全段一致性审计修复——②背景服从[@图1]（去硬编码白台面/瓶群）；
         // ②③④统一主角第一人称自述；③花字去号召化、④补 {cta_type} 花字（号召唯一归属）
         // T7 v1.4.13（2026-12-29）：台词库评审整改——①叙事视角去因果化改体验式表述
+        // T7 v1.4.14（2026-12-29）：外部评审整改——pain_point 肩颈酸改洗脸紧绷（品类匹配）；
+        //   套3 痛点状态反转改探秘产品好奇（减少状态改善暗示）
+        // T7 v1.4.15（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}；
+        //   care_focus 扩到 10 个（前5实物+后5护理，T7/T8/T9 共用）
         self.seed_template(
             &t7,
             Some(&[
                 "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4",
-                "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12",
+                "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12", "1.4.13",
+                "1.4.14",
             ]),
         )?;
-        // 2026-12-29 内容类型扩展第一批：T8 门店探访 / T9 产品介绍（首启插入，不改用户版本）
-        let t8 = soma_core::workorder::t8_store_visit_seed();
+        // 2026-12-29 内容类型扩展第一批：T8 美肤探店 / T9 产品介绍（首启插入，不改用户版本）
+        // 2026-12-30 T8 重命名为 t8_beauty_visit（原 t8_store_visit），加 alias 兼容旧项目
+        let t8 = soma_core::workorder::t8_beauty_visit_seed();
         let t9 = soma_core::workorder::t9_product_intro_seed();
-        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1"]))?;
-        self.seed_template(&t9, None)?;
+        // T8 v1.1.3（2026-12-29）：外部评审整改——套3 去「探底」改友好表述
+        // T8 v1.1.4（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}
+        // T8 v1.1.5（2026-12-29）：①时长8→5秒+语速约束+连续动作链+英文反磨皮（与T9①同口径）
+        // T8 v2.0.0（2026-12-30）：八段式重构——4段→8段（口播→进店→品质→规范→护理×2→价格→CTA），
+        //   每段2-3秒对标参考视频7环节标准模式；新增 quality_claim/treatment_name/price_info 字段；
+        //   新增 price_big 花字样式；台词库 3套×8段=24条
+        // T8 v2.0.1（2026-12-30）：②段槽位 E1→I1（门头照→前台室内照，AI 拿外景脑补室内
+        //   导致场景跳变+店标乱码）；①段招牌文字保护；③段禁文字/UI 负面约束（伪直播界面）；
+        //   槽位 label 强化（单品特写/半身特写指引）
+        // T8 v2.0.2（2026-12-30）：⑦段槽位 E1→G1（门头照→店内场景照）——价格拆解叙事在店内，门头外景出戏
+        // T8 v2.0.3（2026-12-30）：合规整改——⑤⑥改空间/用品展示禁虚构护理操作；台词改探访介绍式不虚构体验；
+        //   ⑦价格数字与 {price_info} 严格一致
+        // T8 v2.0.4（2026-12-30）：quality_claim 选项精确化（4 个承诺范围明确的选项）+ ③人设去「全程」示例加承诺范围约束
+        // T8 v2.0.5（2026-12-30）：⑤⑥段用品意象改美容院化（面霜/精华/按摩膏/美容仪器），禁药瓶药水针管等医疗物品
+        // T8 v2.1.0（2026-12-30）：砍⑥段回归 7 段（⑤⑥空镜同质化）；V1 实拍上限 5→10s；旁白预算 14→18 字
+        // T8 v2.1.1（2026-12-30）：⑤段加 P1 产品参考照（产品以待用状态出镜，保持③⑤品牌一致性）
+        // T8 v2.1.2（2026-12-30）：③⑤段 P1 label 对齐「产品主体照」组——拍摄清单合并上传项，auto_reuse 一次铺两段
+        // T8 v2.2.0（2026-12-30）：砍④服务规范段并入⑤价格透明（明码标价语义重叠+同款空镜），结构 7→6 段
+        // T9 v1.0.1（2026-12-29）：外部评审整改——台词通用化（去瓶装偏向）+ CTA 去重
+        // T9 v1.0.2（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}
+        // T9 v1.0.3（2026-12-29）：①加英文反磨皮关键词+强化产品文字约束；③强化弧线环拍轨迹（与②正面推近拉开差异）
+        // T9 v1.0.4（2026-12-29）：①时长8→6秒+连续动作链+节奏约束（消除开场拖沓）
+        // T9 v1.0.5（2026-12-29）：①语速约束（brisk pace）+产品展示改手指遮挡小字只露Logo
+        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1"]))?;
+        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"]))?;
         Ok(())
     }
 
@@ -291,11 +320,14 @@ impl AdStore {
     }
 
     pub fn get_template(&self, id: &str) -> Result<Option<ScriptTemplate>, String> {
+        // 旧 id → 新 id 别名映射（向后兼容已有项目）
+        // 重命名后旧项目 template_id 仍指向旧 id，这里自动转成新 id 查询
+        let resolved = resolve_template_alias(id);
         self.with_conn(|conn| {
             let data: Option<String> = conn
                 .query_row(
                     "SELECT data FROM ad_templates WHERE id = ?1",
-                    rusqlite::params![id],
+                    rusqlite::params![resolved],
                     |row| row.get(0),
                 )
                 .map(Some)
@@ -311,13 +343,15 @@ impl AdStore {
 
     /// 列台词库：按模板过滤（template_id 为空则返回全部），sort_order 升序
     pub fn list_copy_presets(&self, template_id: &str) -> Result<Vec<CopyPreset>, String> {
+        // alias 兼容：旧项目 template_id 可能是旧 id，转成新 id 查
+        let resolved = resolve_template_alias(template_id);
         let mut list = self.with_conn(|conn| {
-            let (sql, params): (&str, Vec<String>) = if template_id.is_empty() {
+            let (sql, params): (&str, Vec<String>) = if resolved.is_empty() {
                 ("SELECT data FROM ad_copy_presets", vec![])
             } else {
                 (
                     "SELECT data FROM ad_copy_presets WHERE template_id = ?1",
-                    vec![template_id.to_string()],
+                    vec![resolved.to_string()],
                 )
             };
             let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
@@ -946,6 +980,16 @@ pub fn template_snapshot_frozen(project: &AdProject) -> bool {
     project.accepted_at.is_some() || project.status == STATUS_ACCEPTED
 }
 
+/// 旧模板 id → 新模板 id 的别名映射
+/// 重命名后已有项目的 template_id 仍指向旧 id，通过这里自动转成新 id 查询
+/// 新增重命名时在 match 里加一条即可
+fn resolve_template_alias(id: &str) -> &str {
+    match id {
+        "t8_store_visit" => "t8_beauty_visit",
+        _ => id,
+    }
+}
+
 pub fn effective_template(project: &AdProject) -> Result<ScriptTemplate, String> {
     let frozen = template_snapshot_frozen(project);
     if frozen {
@@ -1078,7 +1122,7 @@ mod tests {
         store.seed_builtin_copy_presets().unwrap();
         assert_eq!(store.list_copy_presets("t7_store_traffic").unwrap().len(), 5);
         // 2026-12-29 多模板播种：T8/T9 各 3 套也一并播下
-        assert_eq!(store.list_copy_presets("t8_store_visit").unwrap().len(), 3);
+        assert_eq!(store.list_copy_presets("t8_beauty_visit").unwrap().len(), 3);
         assert_eq!(store.list_copy_presets("t9_product_intro").unwrap().len(), 3);
 
         // 新增一套并设为默认 → 旧默认被互斥清除
@@ -1110,15 +1154,15 @@ mod tests {
         ));
         let store = AdStore::new(path.to_str().unwrap()).unwrap();
         store.seed_builtin_templates().unwrap();
-        let t8 = store.get_template("t8_store_visit").unwrap().expect("T8 未播种");
+        let t8 = store.get_template("t8_beauty_visit").unwrap().expect("T8 未播种");
         let t9 = store.get_template("t9_product_intro").unwrap().expect("T9 未播种");
-        assert_eq!(t8.segments.len(), 4);
+        assert_eq!(t8.segments.len(), 6);
         assert_eq!(t9.segments.len(), 4);
         // 幂等：再播不报错、版本不变
         store.seed_builtin_templates().unwrap();
         assert_eq!(
-            store.get_template("t8_store_visit").unwrap().unwrap().version,
-            "1.1.2"
+            store.get_template("t8_beauty_visit").unwrap().unwrap().version,
+            "2.2.2"
         );
         let _ = std::fs::remove_file(&path);
     }

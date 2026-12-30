@@ -68,12 +68,18 @@
       <el-form label-width="90px">
         <el-form-item label="剧本模板">
           <el-select v-model="createTemplateId" placeholder="选择剧本结构" style="width: 100%">
-            <el-option
-              v-for="t in templates"
-              :key="t.id"
-              :label="`${t.name}（${t.segments.length} 段）`"
-              :value="t.id"
-            />
+            <el-option-group
+              v-for="grp in templatesByIndustry"
+              :key="grp.industry"
+              :label="grp.industry"
+            >
+              <el-option
+                v-for="t in grp.list"
+                :key="t.id"
+                :label="`${t.name}（${t.segments.length} 段）`"
+                :value="t.id"
+              />
+            </el-option-group>
           </el-select>
           <div v-if="selectedTemplate" class="tpl-desc">
             {{ selectedTemplate.segments.map((s) => s.title).join(' → ') }}
@@ -250,6 +256,17 @@ function sampleOf(templateId: string) {
 }
 
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === createTemplateId.value))
+
+/** 模板按行业分组（开单弹窗 el-option-group 用） */
+const templatesByIndustry = computed(() => {
+  const groups: Record<string, typeof templates.value> = {}
+  for (const t of templates.value) {
+    const ind = t.industry || '美肤'
+    if (!groups[ind]) groups[ind] = []
+    groups[ind].push(t)
+  }
+  return Object.entries(groups).map(([industry, list]) => ({ industry, list }))
+})
 
 onMounted(loadAll)
 

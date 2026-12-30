@@ -283,7 +283,15 @@ pub struct ScriptTemplate {
     pub version: String,
     /// enabled | disabled
     pub status: String,
+    /// 行业标识（美肤/餐饮/健身…），用于开单时按行业筛选模板
+    /// 旧数据反序列化默认填"美肤"（首批模板全是美肤行业）
+    #[serde(default = "default_industry")]
+    pub industry: String,
     pub segments: Vec<TemplateSegment>,
+}
+
+fn default_industry() -> String {
+    "美肤".to_string()
 }
 
 /// 工作单反馈记录（v3）：业务员事实异议 / 成片修改意见，全部轮次留痕
@@ -685,6 +693,75 @@ pub fn auto_clip_video_if_too_long(
     Ok((dst_str, true, original_dur))
 }
 
+/// 自动循环过短视频到合规时长（2026-12-29：与 auto_clip_video_if_too_long 对称，
+/// 用户上传实拍视频常低于 3.5 秒下限，过短被拒收）
+///
+/// 如果视频时长 + 0.05 < min_secs（复用 validate 容差），用 ffmpeg `-stream_loop -1`
+/// 无限循环并 `-t ceil(min_secs)` 截到目标秒数，输出到同目录下 `_looped.mp4`。
+/// 循环成功后删除原始过短文件。返回 (最终文件路径, 是否循环, 原时长秒数)。
+///
+/// 循环采用重编码（libx264 + aac），因为 `-stream_loop` + `-c copy` 在循环点
+/// 会出现时间戳错乱导致播放器卡顿；短视频重编码耗时可控（2~3 秒视频几秒完成）。
+///
+/// 循环失败或未过短时原样返回路径，不阻断流程（交由 validate_media 给出真实原因）。
+pub fn auto_loop_video_if_too_short(
+    path: &str,
+    min_duration_secs: f64,
+) -> Result<(String, bool, Option<f64>), String> {
+    let probe = probe_media(path)?;
+    let original_dur = probe.duration_secs;
+    let too_short = original_dur
+        .map(|d| d + 0.05 < min_duration_secs)
+        .unwrap_or(false);
+    if !too_short {
+        return Ok((path.to_string(), false, original_dur));
+    }
+    // 向上取整到整数秒（如 min=3.5 → 循环到 4 秒），给 validate 留容差
+    let target_secs = min_duration_secs.ceil() as u64;
+    let src = std::path::Path::new(path);
+    let dir = src.parent().ok_or("无法获取文件目录")?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or("无法获取文件名")?;
+    let dst = dir.join(format!("{}_looped.mp4", stem));
+    let dst_str = dst.to_string_lossy().to_string();
+
+    // -stream_loop -1 无限循环 + -t target_secs 截到目标秒数
+    // 重编码（libx264 veryfast + aac）保证循环点时间戳正确；不能用 -c copy（循环点会错乱）
+    let output = std::process::Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-stream_loop",
+            "-1",
+            "-i",
+            path,
+            "-t",
+            &target_secs.to_string(),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            &dst_str,
+        ])
+        .output()
+        .map_err(|e| format!("ffmpeg 执行失败: {}", e))?;
+
+    if !output.status.success() || !dst.exists() {
+        // 循环失败：原样返回，交由 validate_media reject 并透出真实时长
+        let _ = std::fs::remove_file(&dst);
+        return Ok((path.to_string(), false, original_dur));
+    }
+
+    // 循环成功：删除原始过短文件
+    let _ = std::fs::remove_file(path);
+    Ok((dst_str, true, original_dur))
+}
+
 /// 文案字数统计口径（v3 §5.5）：按 Unicode 字符计，含标点、不含空白与换行
 pub fn count_copy_chars(text: &str) -> usize {
     text.chars().filter(|c| !c.is_whitespace()).count()
@@ -849,6 +926,7 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
         name: "T1 产品广告四段式".to_string(),
         version: "1.1.0".to_string(),
         status: "enabled".to_string(),
+        industry: "美肤".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "pain_point".to_string(),
@@ -1029,8 +1107,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t7_store_traffic".to_string(),
         name: "T7 到店引流四段式".to_string(),
-        version: "1.4.13".to_string(),
+        version: "1.4.15".to_string(),
         status: "enabled".to_string(),
+        industry: "美肤".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "hook_dialogue".to_string(),
@@ -1061,7 +1140,7 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                         options: vec![
                             "熬夜后状态差显疲惫".to_string(),
                             "皮肤暗沉没气色".to_string(),
-                            "肩颈僵硬腰背酸".to_string(),
+                            "洗完脸紧绷干燥".to_string(),
                         ],
                     },
                 ],
@@ -1216,17 +1295,26 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     subject_photo("E1", "门店环境照（门头/前台/服务区，无人物）"),
                     live_video("V2", "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）", 3.5, 7.0),
                 ],
-                fact_fields: vec![FactField {
-                    key: "cta_type".to_string(),
-                    label: "行动号召".to_string(),
-                    field_type: "choice".to_string(),
-                    required: true,
-                    options: vec![
-                        "到店咨询了解".to_string(),
-                        "私信客服了解".to_string(),
-                        "点击下方预约".to_string(),
-                    ],
-                }],
+                fact_fields: vec![
+                    FactField {
+                        key: "business_name".to_string(),
+                        label: "门店名称（可选，不填则花字不显示）".to_string(),
+                        field_type: "text".to_string(),
+                        required: false,
+                        options: vec![],
+                    },
+                    FactField {
+                        key: "cta_type".to_string(),
+                        label: "行动号召".to_string(),
+                        field_type: "choice".to_string(),
+                        required: true,
+                        options: vec![
+                            "到店咨询了解".to_string(),
+                            "私信客服了解".to_string(),
+                            "点击下方预约".to_string(),
+                        ],
+                    },
+                ],
                 copy_fields: vec![CopyField {
                     key: "cta_copy".to_string(),
                     label: "号召旁白".to_string(),
@@ -1244,10 +1332,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     // v1.4.12：视角仍为主角第一人称收尾（延续②③自述）
                     "全片唯一的号召段（仍是①主角第一人称画外音收尾）：面向有同类需求的观众发出邀请，按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的体验内容".to_string(),
                 ),
-                // v1.4.12：补齐样片同款「门店+CTA 花字」——之前④无花字、③花字却写着号召词；
-                // 花字跟随 cta_type 事实字段（到店咨询了解/私信客服了解/点击下方预约三选一都成立）
+                // v1.4.15：花字改 {business_name}（门店名比 CTA 更有视觉价值；不填则花字不显示）
                 title_overlay: Some(TitleOverlay {
-                    text: "{cta_type}".to_string(),
+                    text: "{business_name}".to_string(),
                     style: "title_sticker".to_string(),
                     duration_secs: 2.5,
                 }),
@@ -1266,13 +1353,23 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
 //   即可在采集页/分镜台触发同组自动复用与一键复用。
 
 /// 共用「主打卖点」受审选项：仅可感知、可验证的体验型卖点（≤10 字，适配 22/24 字口播预算）
+/// 共用「主打卖点」选项（受审：体验感受导向，不承诺功效）
+/// 2026-12-29 v1.4.15：从 5 个扩到 10 个——前 5 实物类，后 5 护理类，
+/// 让 T9 产品介绍型能覆盖实物产品和护理服务两类（不拆模板）
 fn tpl_care_focus_options() -> Vec<String> {
     vec![
+        // 实物类（洁面/护肤产品）
         "洗完水润不紧绷".to_string(),
         "温和清洁不假滑".to_string(),
         "泡沫细腻好冲洗".to_string(),
         "洗后清爽不油腻".to_string(),
         "淡淡香味很舒服".to_string(),
+        // 护理类（面部护理/SPA 服务）
+        "做完皮肤很水润".to_string(),
+        "手法专业很放松".to_string(),
+        "过程舒适很安心".to_string(),
+        "做完脸部很清爽".to_string(),
+        "环境私密很舒服".to_string(),
     ]
 }
 
@@ -1282,6 +1379,18 @@ fn tpl_cta_type_options() -> Vec<String> {
         "到店咨询了解".to_string(),
         "私信客服了解".to_string(),
         "点击下方预约".to_string(),
+    ]
+}
+
+/// T8 专用「品质保证」选项（2026-12-30 精确化：每个选项=一个承诺范围明确的事实，选哪个说哪个）
+/// 按承诺范围从窄到宽排列——「一客一用」「全程一客一用」这类旧选项语义重叠模糊，
+/// 运营容易把「部分用品独立包装」夸大成「全程专用」，故拆开并写明范围
+fn tpl_quality_claim_options() -> Vec<String> {
+    vec![
+        "独立院护礼盒".to_string(),
+        "用品独立包装".to_string(),
+        "工具一客一套".to_string(),
+        "全程一客一用".to_string(),
     ]
 }
 
@@ -1321,6 +1430,17 @@ fn tpl_fact_text(key: &str, label: &str) -> FactField {
         label: label.to_string(),
         field_type: "text".to_string(),
         required: true,
+        options: vec![],
+    }
+}
+
+/// 可选文本字段（required: false）——如门店名，用户不填时不影响渲染
+fn tpl_fact_text_optional(key: &str, label: &str) -> FactField {
+    FactField {
+        key: key.to_string(),
+        label: label.to_string(),
+        field_type: "text".to_string(),
+        required: false,
         options: vec![],
     }
 }
@@ -1375,199 +1495,264 @@ fn mk_copy_preset(
 
 /// T8 门店探访型（2026-12-29，内容类型扩展第一批）
 ///
-/// 定位：探店视角的本地门店引流。全片 4 段均为 narration_over_live 双轨
+/// 定位：探店视角的本地门店引流。全片 6 段（①⑥ ai_host 口播出镜，②-⑤ narration_over_live 双轨）：
+/// ①口播开场→②进店跟拍→③产品品质→④护理过程→⑤价格透明→⑥CTA收尾。
 /// （实拍门店视频优先；不上传则用参考照 + Vidu 空镜生成），旁白全部 TTS 画外音，
 /// 画面人物不开口——不依赖双人对话生成，口型/成本风险最低。
 /// 与 T7 的差异：开场从「这家店」而不是「产品/痛点」切入，③才引出产品，
 /// 适合做门店探访、环境种草、本地生活类内容。
-pub fn t8_store_visit_seed() -> ScriptTemplate {
-    let host_photo = "主角主体照（探店博主，单人清晰正脸）";
-    let store_photo = "门店环境照（门头/前台/服务区，无人物）";
-    let scene_photo = "店内场景照（接待区/服务区，无人物或人物次要）";
-    let product_photo = "产品主体照（产品清晰完整正面/45度）";
+pub fn t8_beauty_visit_seed() -> ScriptTemplate {
+    let host_photo = "主角主体照（探店博主，单人正脸；建议另传一张半身/面部特写，AI 面部一致性更好）";
+    let store_photo = "门店门头照（招牌完整可读，主角站门口定位用）";
+    let indoor_photo = "前台/室内环境照（接待台/服务区，无人物，进店展示用）";
+    let scene_photo = "店内场景照（接待区/服务区/护理室，无人物或人物次要）";
+    let product_photo = "产品主体照（单品近距特写：单一产品占满画面，光线均匀，包装文字清晰可读，不要陈列全景）";
     ScriptTemplate {
-        id: "t8_store_visit".to_string(),
-        name: "T8 门店探访型".to_string(),
-        version: "1.1.2".to_string(),
+        id: "t8_beauty_visit".to_string(),
+        name: "T8 美肤探店型".to_string(),
+        version: "2.2.2".to_string(),
         status: "enabled".to_string(),
+        industry: "美肤".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "visit_open".to_string(),
-                title: "① 探店开场（主角出镜口播）".to_string(),
-                // v1.1.0：从纯空镜画外音改为主角出镜口播（Vidu 音画同出，锁口型）
-                // 加 H1 主角主体照，主角对镜头说开场白，背景为门店环境
+                title: "① 口播开场（定位/悬念）".to_string(),
                 seg_type: SEG_TYPE_AI_HOST.to_string(),
-                target_duration_secs: 8.0,
+                target_duration_secs: 3.0,
                 material_slots: vec![
                     tpl_photo_slot("H1", host_photo),
-                    // E1 门店环境照：①④同组复用（①作主角背景参考，④作空镜收尾）
                     tpl_photo_slot("E1", store_photo),
                 ],
                 fact_fields: vec![],
-                copy_fields: vec![tpl_copy("visit_hook", "探店开场口播", 18)],
+                copy_fields: vec![tpl_copy("visit_hook", "开场口播", 15)],
                 prompt_template: Some(
-                    // v1.1.2：强化 [@图2] 背景权重——去掉"白天明亮的室外街道"独立背景描述
-                    // （Vidu 会优先服从文字背景而忽略 [@图2] 图片），改为以 [@图2] 为背景权威来源，
-                    // 明确"背景与[@图2]保持一致，不得替换"
-                    // 反磨皮与 T7①/T9① 同口径；主角形象严格服从 [@图1]，门店背景服从 [@图2]
-                    "真实抖音风格生活短视频。以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在 [@图2] 的门店前，被门店吸引后自然停下脚步，微微转身面向镜头。面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲服，背景环境（门店门头/外景/服务区等）与 [@图2] 参考照严格保持一致，不得替换、改变或重新生成背景内容。柔和自然光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，像跟朋友分享意外发现一样说「{visit_hook}」，同时用手势指向身后的门店，表情带着一点好奇与惊喜，生动不做作。口型与台词同步。".to_string(),
+                    "真实抖音风格生活短视频。以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在 [@图2] 的门店前，微微转身面向镜头。面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲服，背景环境与 [@图2] 参考照严格保持一致，不得替换、改变或重新生成背景内容。店招文字必须保持与参考照完全一致，不得篡改、重新生成或拼写错误。柔和自然光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，raw photo, no beauty filter, unretouched skin, natural skin texture。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，用日常聊天的节奏说「{visit_hook}」，speaking at a natural brisk pace, not slow or drawn out, 语速正常偏快不要拖沓。动作连贯紧凑：指向门店→对镜头说完→示意进去，全程无长时间静止或停顿。口型与台词同步。".to_string(),
                 ),
                 tts_copy_key: None,
                 narrative_perspective: Some(
-                    "主角是到处踩点的小达人，第一人称对着镜头说话，语气是「路过发现一家值得探的店、带观众一起进去看」，轻松自然带一点筛选眼光和好奇，不承诺效果、不写因果（禁用「全靠它才…」「保证」「绝对」等）".to_string(),
+                    "主角是到处踩点的小达人，第一人称对着镜头说开场定位词（不踩雷/价格悬念/路过发现），语气轻松自然带筛选眼光，不承诺效果、不写因果".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "今日探店".to_string(),
                     style: "title_sticker".to_string(),
-                    duration_secs: 2.5,
+                    duration_secs: 2.0,
                 }),
             },
             TemplateSegment {
-                key: "store_scene".to_string(),
-                title: "② 店内环境（空间布局空镜）".to_string(),
+                key: "enter_store".to_string(),
+                title: "② 进店跟拍".to_string(),
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
-                target_duration_secs: 5.0,
+                target_duration_secs: 3.0,
                 material_slots: vec![
-                    tpl_photo_slot("G1", scene_photo),
-                    tpl_video_slot(
-                        "V2",
-                        "店内场景视频（可选：上传实拍优先；不上传则走 AI 生成）",
-                        3.5,
-                        7.0,
-                    ),
+                    tpl_photo_slot("I1", indoor_photo),
                 ],
                 fact_fields: vec![],
-                copy_fields: vec![tpl_copy("store_scene", "环境旁白", 18)],
+                copy_fields: vec![tpl_copy("enter_narration", "进店旁白", 14)],
                 prompt_template: Some(
-                    "真实抖音风格生活短视频。以 [@图1] 的店内场景为背景做空镜运镜，镜头缓慢横移展示店内空间布局与陈设，明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
+                    "真实抖音风格生活短视频。以 [@图1] 的前台/室内环境为背景，镜头模拟跟拍视角缓慢推进，展示前台接待台、店内招牌与陈设，明亮整洁，白天自然光，无人物出镜或人物次要，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。店招文字保持与参考照一致，不得篡改或重新生成。".to_string(),
                 ),
-                tts_copy_key: Some("store_scene".to_string()),
+                tts_copy_key: Some("enter_narration".to_string()),
                 narrative_perspective: Some(
-                    "小达人带观众一起看环境的口吻：像对着镜头说「你们看，店里挺干净」「一进来感觉挺温馨」，讲环境给人的第一印象（干净、布局、氛围），不夸张不承诺；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
+                    "小达人带观众一起进店的探访口吻：像对着镜头说「跟着我进去看看」「一进来环境挺温馨」，只描述所见环境，不虚构与店家的互动或亲身体验（无依据时不得说「问过了」「体验过」）；不承诺效果；本段禁止出现号召话术".to_string(),
                 ),
                 title_overlay: None,
             },
             TemplateSegment {
-                key: "store_service".to_string(),
-                title: "③ 服务体验（主角与顾问互动）".to_string(),
+                key: "product_quality".to_string(),
+                title: "③ 产品品质（一客一用）".to_string(),
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
-                target_duration_secs: 5.0,
+                target_duration_secs: 2.5,
+                material_slots: vec![
+                    tpl_photo_slot("P1", product_photo),
+                ],
+                fact_fields: vec![
+                    tpl_fact_choice("quality_claim", "品质保证", tpl_quality_claim_options()),
+                ],
+                copy_fields: vec![tpl_copy("quality_pitch", "品质旁白", 12)],
+                prompt_template: Some(
+                    "真实抖音风格生活短视频。以 [@图1] 的产品为主体做近景特写，镜头俯拍或平视缓慢推近，展示包装细节与质感，背景虚化，光线柔和自然，无人物出镜或手部次要，产品外观与 [@图1] 严格一致，手机竖屏拍摄，画面有轻微手持晃动，浅景深。禁止生成任何文字、字幕、UI元素、水印、按钮、直播界面、购物车图标，画面中除参考照产品包装已有文字外不得出现任何新文字或界面元素。".to_string(),
+                ),
+                tts_copy_key: Some("quality_pitch".to_string()),
+                narrative_perspective: Some(
+                    "小达人第一人称画外音：像对着镜头说「用的都是{quality_claim}」「{quality_claim}，细节到位」，强调品质保证消除顾虑；{quality_claim} 是事实字段，只按所选选项原样表述，不得扩大承诺范围（如选「用品独立包装」不得说成「全程一客一用」），不夸张不承诺；本段禁止出现号召话术".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{quality_claim}".to_string(),
+                    style: "title_yellow".to_string(),
+                    duration_secs: 2.0,
+                }),
+            },
+            TemplateSegment {
+                key: "treatment_1".to_string(),
+                title: "④ 护理过程".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 3.0,
                 material_slots: vec![
                     tpl_photo_slot("G1", scene_photo),
-                    // label 前缀「产品主体照」：与②类模板同组，采集页自动复用同一张
-                    tpl_photo_slot("P1", product_photo),
-                    // H1 主角主体照：与①同组复用，保持主角形象全片一致
-                    tpl_photo_slot("H1", host_photo),
+                    tpl_photo_slot("P1", "产品主体照（护理位待用展示，与③段传同一张，自动复用）"),
                     tpl_video_slot(
-                        "V3",
-                        "服务体验视频（主角与顾问互动画面，可选：上传实拍优先；不上传则走 AI 生成）",
-                        3.5,
-                        7.0,
+                        "V1",
+                        "护理过程视频（可选：上传实拍优先，最长10秒；不上传则走 AI 生成空间展示）",
+                        2.0,
+                        10.0,
                     ),
                 ],
                 fact_fields: vec![
-                    tpl_fact_text("product_name", "产品/服务名称"),
-                    tpl_fact_choice("care_focus", "主打卖点", tpl_care_focus_options()),
+                    tpl_fact_text("treatment_name", "护理项目名称"),
                 ],
-                copy_fields: vec![tpl_copy("store_service", "服务旁白", 24)],
+                copy_fields: vec![tpl_copy("treatment_desc1", "护理旁白", 18)],
                 prompt_template: Some(
-                    // 同 T7③ 口径：TTS 画外音段，画面人物不得开口/口型
-                    // v1.1.0：主角形象引用 [@图3]，与①保持一致
-                    "真实抖音风格生活短视频。 [@图1] 的门店室内环境，明亮整洁，白天自然光。[@图3] 的主角站在柜台前，一位亲切的专业顾问手里拿着 [@图2] 的 {product_name}，用手指点产品包装做示范、侧身向主角自然比划，产品外观与 [@图2] 严格一致，主角专注看着产品并点头。主角面部形象与发型严格保持 [@图3] 参考照一致。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。".to_string(),
+                    "真实抖音风格生活短视频。以 [@图1] 的店内场景为背景，展示护理位上待用的产品与用品陈设：托盘上摆放 [@图2] 的产品（产品外观、包装文字与 [@图2] 参考照严格一致，不得篡改或重新生成包装文字）、面霜罐、按摩膏、叠放的干净毛巾、一次性床单与粉扑工具，镜头缓慢横移或推近拍摄产品与用品细节，光线柔和，背景浅景深虚化，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，氛围专业温馨。物品须符合美容院场景：不得出现药瓶、药水、针管、输液等医疗物品，禁止生成护理师为顾客操作的画面（如按摩、涂抹、仪器作用于人体），不得虚构护理服务过程。".to_string(),
                 ),
-                tts_copy_key: Some("store_service".to_string()),
+                tts_copy_key: Some("treatment_desc1".to_string()),
                 narrative_perspective: Some(
-                    "小达人第一人称带观众一起看的口吻：像对着镜头说「看，顾问正在讲…」「我让顾问教了下…」，体现达人主动提问、带观众一起体验的现场感，围绕卖点「{care_focus}」说真实感受，不承诺功效、不写因果；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段".to_string(),
+                    "小达人第一人称画外音：以探访介绍口吻介绍项目与用品（如「来看看他们家的{treatment_name}」「{treatment_name}会用到的用品都在这」），只介绍不虚构亲身体验（无真实体验依据时不得说「做了」「做完」等体验叙述），不承诺功效、不写因果；本段禁止出现号召话术".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
-                    text: "{product_name}｜{care_focus}".to_string(),
+                    text: "{treatment_name}".to_string(),
                     style: "title_yellow".to_string(),
-                    duration_secs: 3.0,
+                    duration_secs: 2.0,
+                }),
+            },
+            TemplateSegment {
+                key: "price_breakdown".to_string(),
+                title: "⑤ 价格透明（明码标价）".to_string(),
+                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
+                target_duration_secs: 3.0,
+                material_slots: vec![
+                    tpl_photo_slot("G1", scene_photo),
+                ],
+                fact_fields: vec![
+                    tpl_fact_text("price_info", "价格信息（如\"两次200分钟\"\"单次49块89\"）"),
+                ],
+                copy_fields: vec![tpl_copy("price_pitch", "价格旁白", 20)],
+                prompt_template: Some(
+                    "真实抖音风格生活短视频。以 [@图1] 的店内场景为背景做空镜运镜，镜头缓慢平移展示前台接待台与美肤服务陈设（如价目册、宣传单页、绿植、叠放的干净毛巾、面霜罐等广口罐装护肤品），明亮整洁，白天自然光，无人物出镜，手机竖屏拍摄，画面有轻微手持晃动，浅景深，氛围温馨可信。物品须符合美容院场景：不得出现药瓶、药水瓶、泵头按压瓶、滴管瓶、针管等医疗感物品，瓶罐类只允许面霜罐等广口容器。禁止生成任何文字、字幕、UI元素、水印，牌匾与价目册上的文字保持模糊不可读，不得出现任何新的清晰文字或数字（价格信息由后期花字呈现，画面不自行创造价格）。".to_string(),
+                ),
+                tts_copy_key: Some("price_pitch".to_string()),
+                narrative_perspective: Some(
+                    "小达人第一人称画外音：强调明码标价、无隐性消费、没有套路（承接服务规范的差异化信息），用价格拆解制造价值感，引用价格时数字必须与 {price_info} 完全一致，不得推算、改写、模糊化或四舍五入（如 {price_info} 为「两次89元」应说「两次89元」而非「一次几十块」），不承诺效果；本段禁止出现号召话术，号召统一留给⑥段".to_string(),
+                ),
+                title_overlay: Some(TitleOverlay {
+                    text: "{price_info}".to_string(),
+                    style: "price_big".to_string(),
+                    duration_secs: 2.0,
                 }),
             },
             TemplateSegment {
                 key: "store_cta".to_string(),
-                title: "④ 门店背书+软 CTA".to_string(),
-                seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
-                target_duration_secs: 5.0,
+                title: "⑥ CTA收尾（主角出镜）".to_string(),
+                seg_type: SEG_TYPE_AI_HOST.to_string(),
+                target_duration_secs: 3.0,
                 material_slots: vec![
+                    tpl_photo_slot("H1", host_photo),
                     tpl_photo_slot("E1", store_photo),
-                    tpl_video_slot(
-                        "V4",
-                        "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）",
-                        3.5,
-                        7.0,
+                ],
+                fact_fields: vec![
+                    tpl_fact_text_optional("business_name", "门店名称（可选，不填则花字不显示）"),
+                    tpl_fact_choice(
+                        "cta_type",
+                        "行动号召",
+                        tpl_cta_type_options(),
                     ),
                 ],
-                fact_fields: vec![tpl_fact_choice(
-                    "cta_type",
-                    "行动号召",
-                    tpl_cta_type_options(),
-                )],
-                copy_fields: vec![tpl_copy("cta_copy", "号召旁白", 20)],
+                copy_fields: vec![tpl_copy("cta_copy", "号召口播", 14)],
                 prompt_template: Some(
-                    "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。".to_string(),
+                    "真实抖音风格生活短视频。以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在 [@图2] 的门店前，面向镜头微笑，竖起大拇指做推荐手势。面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲服，背景环境与 [@图2] 参考照严格保持一致，不得替换。柔和自然光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，raw photo, no beauty filter, unretouched skin, natural skin texture。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，用日常聊天的节奏说「{cta_copy}」，speaking at a natural brisk pace, not slow or drawn out, 语速正常偏快不要拖沓。口型与台词同步。".to_string(),
                 ),
-                tts_copy_key: Some("cta_copy".to_string()),
+                tts_copy_key: None,
                 narrative_perspective: Some(
-                    "小达人踩点完后的推荐收尾（第一人称画外音）：基于刚才的体验给出推荐（这家值得来/氛围不错/探完底了），再按事实字段 cta_type 指定的方式给出行动指引（到店咨询了解/私信客服了解/点击下方预约），用软性措辞，不用硬广词，不重复③已讲过的体验内容".to_string(),
+                    "小达人踩点完后的推荐收尾（第一人称口播）：基于刚才的体验给出推荐，再按事实字段 cta_type 指定的方式给出行动指引，用软性措辞，不用硬广词".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
-                    text: "{cta_type}".to_string(),
+                    text: "{business_name}".to_string(),
                     style: "title_sticker".to_string(),
-                    duration_secs: 2.5,
+                    duration_secs: 2.0,
                 }),
             },
         ],
     }
 }
 
-/// T8 内置台词库：3 套（探店直击/环境种草/专业服务），第 1 套为默认套
-/// v1.1.1：visit_hook 切入角度「路过被吸引」+ 小达人踩点定位
-/// 主角是到处踩点的小达人，路过发现值得探的店，带观众一起进去看
-pub fn t8_copy_presets_seed() -> Vec<CopyPreset> {
-    let tid = "t8_store_visit";
+/// T8 内置台词库：3 套（避雷探店/价格悬念/体验种草），第 1 套为默认套
+/// v2.0.0：八段式重构——8 个台词字段 × 3 套 = 24 条台词（v2.2.0 起改 6 段 6 字段 18 条）
+/// v2.0.1（2026-12-30）：②段槽位 E1→I1（门头照→前台室内照，AI 拿外景脑补室内导致场景跳变+店标乱码）；
+///   ①段招牌文字保护；③段禁文字/UI 负面约束（伪直播界面）；槽位 label 强化（单品特写/半身特写指引）
+/// v2.0.2（2026-12-30）：⑦段槽位 E1→G1（门头照→店内场景照）——价格拆解叙事发生在店内，
+///   门头外景出戏（人在店里聊价格背景却是店外），改用店内服务区/价目陈设空镜
+/// v2.0.3（2026-12-30）：合规整改（外部评审）——⑤⑥提示词改「护理空间/用品/环境展示」，
+///   禁止虚构护理操作画面；⑤⑥②段台词/人设改探访介绍式（不虚构亲身体验）；
+///   ⑦段加价格数字与 {price_info} 严格一致的约束；台词库三套同步改口径
+/// v2.0.4（2026-12-30）：quality_claim 选项精确化——「一客一用/院护礼盒/全程一客一用」语义重叠
+///   模糊，拆为 4 个承诺范围明确的选项（独立院护礼盒/用品独立包装/工具一客一套/全程一客一用）；
+///   ③段人设去掉「全程{quality_claim}」示例，加「只按所选选项原样表述，不得扩大承诺范围」
+/// v2.0.5（2026-12-30）：⑤⑥段「一次性用品/独立包装工具」意象偏医疗，AI 生成出药水瓶——
+///   改为美容院物品意象（面霜罐/精华液瓶/按摩膏/美容仪器/毛巾），并禁止药瓶药水针管等医疗物品
+/// v2.1.0（2026-12-30）：砍⑥段回归 7 段（19.5s，与参考视频 7 环节对齐）——合规整改后⑤⑥均为
+///   同一张 G1 拍护理室空镜，AI 兜底模式下两段同质化（观众感知"这段刚看过"）；⑤段 V1 实拍
+///   上限 5s→10s（一条实拍撑住整段），旁白预算 14→18 字；台词库 desc2 信息并入 desc1
+/// v2.1.1（2026-12-30）：⑤段加 P1 产品参考照（与③段同产品）——产品以待用状态出镜，
+///   解决 AI 脑补通用护肤品导致③⑤品牌一致性断裂；③⑦⑧段序号顺延为⑥⑦
+/// v2.1.2（2026-12-30）：③⑤段 P1 label 归一化对齐为「产品主体照」组——拍摄清单合并成
+///   一个上传项，auto_reuse 上传一次自动铺满两段（配合 current_slot_material 跨段复用）
+/// v2.2.0（2026-12-30）：砍④服务规范段，信息并入⑤价格透明——④「明码标价」与⑥价格拆解
+///   语义重叠且画面同为 G1 价目空镜，合并零损失；结构 7→6 段（17.5s）；
+///   价格段旁白预算 12→20 字、时长 2.5→3s，人设承接「明码标价无套路」差异化信息；
+///   台词库删 service_pitch 字段（8→6 字段×3 套=18 条）
+/// v2.2.1（2026-12-30）：⑤价格段提示词加禁文字约束——首跑画面价目表牌出现伪文字乱码
+///   （「Zaccu Jales」），价目文字由 {price_info} 后期花字承载，画面中牌匾文字保持模糊不可读
+/// v2.2.2（2026-12-30）：⑤价格段禁泵头瓶/药瓶意象——禁文字后画面仍出现两只泵头玻璃瓶
+///   （用户反馈"还有药水瓶"），改列举美容院陈设（价目册/宣传单页/绿植/毛巾/面霜罐广口容器），
+/// 对标参考视频标准模式：定位开场→进店→品质→规范→护理×2→价格→CTA
+pub fn t8_beauty_copy_presets_seed() -> Vec<CopyPreset> {
+    let tid = "t8_beauty_visit";
     vec![
         mk_copy_preset(
             tid,
-            "t8_preset_visit_default",
-            "探店直击·默认",
-            "达人带观众踩点，邀请感强，节奏利落，适合本地引流",
+            "t8_preset_avoid_pitfalls",
+            "避雷探店·默认",
+            "达人替观众避雷踩点，代入感强，适合本地引流",
             true,
             1,
             &[
-                ("visit_hook", "路过这家店，咱们进去看看。"),
-                ("store_scene", "你们看，店里挺干净，分区也清楚。"),
-                ("store_service", "看，顾问正在讲{product_name}怎么选、怎么用。"),
-                ("cta_copy", "这家值得来，想逛的{cta_type}就行。"),
+                ("visit_hook", "不踩雷的皮肤管理店，带你们看。"),
+                ("enter_narration", "跟着我进去看看环境。"),
+                ("quality_pitch", "用的都是{quality_claim}。"),
+                ("treatment_desc1", "{treatment_name}用品摆放得清清楚楚。"),
+                ("price_pitch", "明码标价，没有别的套路。"),
+                ("cta_copy", "想体验的，{cta_type}就行。"),
             ],
         ),
         mk_copy_preset(
             tid,
-            "t8_preset_visit_cozy",
-            "环境种草·轻松逛",
-            "达人筛选眼光，从氛围切入，适合生活方式类内容",
+            "t8_preset_price_hook",
+            "价格悬念·值不值",
+            "达人帮观众判断值不值，价格拆解感强，适合决策周期长的项目",
             false,
             2,
             &[
-                ("visit_hook", "路过这家店，风格挺特别，来踩个点。"),
-                ("store_scene", "一进来感觉挺温馨，待着很放松。"),
-                ("store_service", "我让顾问教了下{product_name}的正确用法。"),
-                ("cta_copy", "氛围不错，喜欢的{cta_type}吧。"),
+                ("visit_hook", "这家值不值得来？我替你们看了。"),
+                ("enter_narration", "跟着我进去看看。"),
+                ("quality_pitch", "{quality_claim}，用得放心。"),
+                ("treatment_desc1", "{treatment_name}的护理用品都看得见。"),
+                ("price_pitch", "价目表上写着呢，明码标价。"),
+                ("cta_copy", "心动的，{cta_type}就行。"),
             ],
         ),
         mk_copy_preset(
             tid,
-            "t8_preset_visit_pro",
-            "专业服务·安心选",
-            "达人探底专业店，突出顾问讲解，适合决策周期长的项目",
+            "t8_preset_experience",
+            "体验种草·轻松逛",
+            "达人以观察视角逛店种草，氛围轻松，适合生活方式类内容",
             false,
             3,
             &[
-                ("visit_hook", "路过这家美肤店，进来探探底。"),
-                ("store_scene", "你们看，店里整洁，顾问都挺耐心。"),
-                ("store_service", "我先让顾问了解下情况，再推荐{product_name}。"),
-                ("cta_copy", "探完底了，有需要的{cta_type}。"),
+                ("visit_hook", "路过这家店，感觉不错进来看。"),
+                ("enter_narration", "一进来环境就挺温馨。"),
+                ("quality_pitch", "{quality_claim}，细节到位。"),
+                ("treatment_desc1", "{treatment_name}的环境，看着挺舒服。"),
+                ("price_pitch", "明码标价，价格挺合理。"),
+                ("cta_copy", "感兴趣的，{cta_type}吧。"),
             ],
         ),
     ]
@@ -1585,15 +1770,18 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "t9_product_intro".to_string(),
         name: "T9 产品介绍型".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.0.5".to_string(),
         status: "enabled".to_string(),
+        industry: "美肤".to_string(),
         segments: vec![
             TemplateSegment {
                 key: "product_hook".to_string(),
                 title: "① 主角口播开场（单人出镜）".to_string(),
                 // 单人 Vidu 音画同出：台词进 prompt，锁口型；不需要朋友主体照
                 seg_type: SEG_TYPE_AI_HOST.to_string(),
-                target_duration_secs: 8.0,
+                // v1.0.4：8→6 秒（19字台词约5秒+1秒呼吸，消除后3秒空白拖沓）；
+                //   加连续动作链+节奏约束（借鉴外部方案❷❹❻，ai_host 锁口型不能用快切/转场）
+                target_duration_secs: 6.0,
                 material_slots: vec![
                     tpl_photo_slot("H1", "主角主体照（单人清晰正脸）"),
                     tpl_photo_slot("P1", "产品主体照（手持展示用，与②产品照传同一张）"),
@@ -1601,8 +1789,11 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                 fact_fields: vec![tpl_fact_text("product_name", "产品/服务名称")],
                 copy_fields: vec![tpl_copy("product_hook", "开场口播", 22)],
                 prompt_template: Some(
-                    // 反磨皮与 T7① 同口径；产品外观严格服从 [@图2]
-                    "真实抖音风格生活短视频。白天明亮的室内，[@图1] 的年轻主角坐在桌前对着镜头说话，面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲家居服，柔和窗光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，像跟朋友分享一样说「{product_hook}」，同时手里拿着 [@图2] 所示的 {product_name} 展示，产品外观与包装严格保持 [@图2] 参考照一致，不得改变产品形态。动作连贯自然，口型与台词同步，表情生动不做作。".to_string(),
+                    // v1.0.3：加英文反磨皮关键词；强化产品文字约束
+                    // v1.0.4：加连续动作链+节奏约束，消除开场拖沓
+                    // v1.0.5：语速约束（Vidu 默认偏慢，加 brisk pace 纠正）；
+                    //   产品展示改"手指托住管身下半部分只露品牌Logo"（不跟 Vidu 文字生成死磕，遮挡小字比模糊乱码好）
+                    "真实抖音风格生活短视频。白天明亮的室内，[@图1] 的年轻主角坐在桌前对着镜头说话，面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲家居服，柔和窗光，真实皮肤质感：保留毛孔、细纹与轻微肤色不均，禁止磨皮美颜滤镜，raw photo, no beauty filter, unretouched skin, natural skin texture。手机竖屏拍摄，画面有轻微手持晃动，浅景深。主角自然地看着镜头，用日常聊天的节奏说「{product_hook}」，speaking at a natural brisk pace, not slow or drawn out, 语速正常偏快不要拖沓。同时手里拿着 [@图2] 所示的 {product_name} 展示，手指自然托住管身下半部分，只展示品牌Logo区域，管身小字部分被手指自然遮挡，产品外观与品牌标识严格保持 [@图2] 参考照一致。动作连贯紧凑：拿起产品正面展示→手指轻点管身说明→对镜头说完即自然放下，全程无长时间静止或停顿。口型与台词同步，表情生动不做作。".to_string(),
                 ),
                 tts_copy_key: None,
                 narrative_perspective: Some(
@@ -1651,7 +1842,9 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                 fact_fields: vec![],
                 copy_fields: vec![tpl_copy("product_scene", "使用场景旁白", 20)],
                 prompt_template: Some(
-                    "真实商品展示短视频质感。以 [@图1] 的室内场景为背景，[@图2] 的产品放在台面上，镜头绕产品缓慢环拍并轻微推近，展示包装细节与质感，光线柔和自然，画面干净有生活感，背景沿用 [@图1] 场景结构并做浅景深虚化，无人物出镜，产品不得悬浮。".to_string(),
+                    // v1.0.3：强化环拍方向和起始角度（左前45°→正面→右前45°弧线），
+                    //   与②段正面推近拉开视觉差异（P1：②③段镜头运动同质化）
+                    "真实商品展示短视频质感。以 [@图1] 的室内场景为背景，[@图2] 的产品放在台面上，镜头从产品左前方45度开始，缓慢弧线绕产品环拍至右前方，展示包装侧面与正面不同角度的质感，过程中轻微推近，光线柔和自然，画面干净有生活感，背景沿用 [@图1] 场景结构并做浅景深虚化，无人物出镜，产品不得悬浮。".to_string(),
                 ),
                 tts_copy_key: Some("product_scene".to_string()),
                 narrative_perspective: Some(
@@ -1673,11 +1866,14 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                         7.0,
                     ),
                 ],
-                fact_fields: vec![tpl_fact_choice(
-                    "cta_type",
-                    "行动号召",
-                    tpl_cta_type_options(),
-                )],
+                fact_fields: vec![
+                    tpl_fact_text_optional("business_name", "门店名称（可选，不填则花字不显示）"),
+                    tpl_fact_choice(
+                        "cta_type",
+                        "行动号召",
+                        tpl_cta_type_options(),
+                    ),
+                ],
                 copy_fields: vec![tpl_copy("cta_copy", "号召旁白", 20)],
                 prompt_template: Some(
                     "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。".to_string(),
@@ -1687,7 +1883,7 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                     "全片唯一的号召段（第一人称画外音收尾）：按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的内容".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
-                    text: "{cta_type}".to_string(),
+                    text: "{business_name}".to_string(),
                     style: "title_sticker".to_string(),
                     duration_secs: 2.5,
                 }),
@@ -1709,8 +1905,8 @@ pub fn t9_copy_presets_seed() -> Vec<CopyPreset> {
             1,
             &[
                 ("product_hook", "最近在用的{product_name}，说说感受。"),
-                ("product_pitch", "这瓶{product_name}，{care_focus}。"),
-                ("product_scene", "早晚洗漱都用得上，很省心。"),
+                ("product_pitch", "这个{product_name}，{care_focus}。"),
+                ("product_scene", "日常都用得上，很省心。"),
                 ("cta_copy", "想试同款的，{cta_type}就行。"),
             ],
         ),
@@ -1722,10 +1918,10 @@ pub fn t9_copy_presets_seed() -> Vec<CopyPreset> {
             false,
             2,
             &[
-                ("product_hook", "这瓶{product_name}，我用了挺久。"),
+                ("product_hook", "这个{product_name}，最近在用。"),
                 ("product_pitch", "{product_name}，{care_focus}。"),
-                ("product_scene", "放在洗漱台上，顺手就拿。"),
-                ("cta_copy", "心动的，{cta_type}了解下。"),
+                ("product_scene", "放在手边，顺手就用。"),
+                ("cta_copy", "心动的，{cta_type}就行。"),
             ],
         ),
         mk_copy_preset(
@@ -1738,8 +1934,8 @@ pub fn t9_copy_presets_seed() -> Vec<CopyPreset> {
             &[
                 ("product_hook", "分享个日常好物：{product_name}。"),
                 ("product_pitch", "用下来{care_focus}，挺舒服。"),
-                ("product_scene", "日常早晚用，简单不费事。"),
-                ("cta_copy", "感兴趣的，{cta_type}了解。"),
+                ("product_scene", "日常用起来，简单不费事。"),
+                ("cta_copy", "感兴趣的，{cta_type}吧。"),
             ],
         ),
     ]
@@ -1748,7 +1944,7 @@ pub fn t9_copy_presets_seed() -> Vec<CopyPreset> {
 /// 全部内置模板的台词库集合（2026-12-29 多模板播种：T7 + T8 + T9）
 pub fn builtin_copy_presets_seed() -> Vec<CopyPreset> {
     let mut list = t7_copy_presets_seed();
-    list.extend(t8_copy_presets_seed());
+    list.extend(t8_beauty_copy_presets_seed());
     list.extend(t9_copy_presets_seed());
     list
 }
@@ -1816,15 +2012,15 @@ pub fn t7_copy_presets_seed() -> Vec<CopyPreset> {
         ),
         mk(
             "t7_preset_pain",
-            "痛点共鸣·状态反转",
-            "从加班疲惫切入，用日常体验做反转",
+            "探秘好奇·产品指向",
+            "朋友对主角手里的产品好奇，直接问产品，不涉及状态改善",
             false,
             3,
             [
-                ("friend_hook", "最近怎么一点都不累？"),
-                ("lead_reply", "最近也在用{product_name}，{care_focus}。"),
+                ("friend_hook", "你刚才拿的是什么？"),
+                ("lead_reply", "最近在用的{product_name}，{care_focus}。"),
                 ("product_pitch", "日常用{product_name}，{care_focus}。"),
-                ("store_guide", "有不清楚的，现场顾问会耐心答疑。"),
+                ("store_guide", "想试的话，现场顾问会耐心教。"),
                 ("cta_copy", "想要的直接{cta_type}。"),
             ],
         ),
@@ -1870,6 +2066,38 @@ pub fn normalize_group_label(label: &str) -> String {
         Some(pos) => label[..pos].trim().to_string(),
         None => label.trim().to_string(),
     }
+}
+
+/// 槽位当前生效素材（三处统一口径：分镜台展示/渲染取图/拍摄清单）：
+/// 本段 (segment_key, slot_code) 最新一条非拒收记录；`cross_segment=true` 且本段
+/// 无绑定时，回退到同项目同 slot_code 其他段的最新记录。
+///
+/// 跨段复用（2026-12-30 拍板）：G1/P1/E1/H1 这类语义槽位全店共用一张，素材按
+/// (段, 槽位) 隔离导致模板改版/新增槽位后逐段重传；auto_reuse 只在上传瞬间触发，
+/// 历史项目补不上。**视频槽请传 false**——护理过程等实拍视频是段专属素材。
+pub fn current_slot_material<'a>(
+    materials: &'a [ProjectMaterial],
+    segment_key: &str,
+    slot_code: &str,
+    cross_segment: bool,
+) -> Option<&'a ProjectMaterial> {
+    let usable = |m: &&ProjectMaterial| {
+        m.slot_code == slot_code && m.validation.status != VALIDATION_REJECT
+    };
+    materials
+        .iter()
+        .filter(|m| m.segment_key == segment_key && usable(m))
+        .max_by(|a, b| a.created_at.cmp(&b.created_at))
+        .or_else(|| {
+            if cross_segment {
+                materials
+                    .iter()
+                    .filter(usable)
+                    .max_by(|a, b| a.created_at.cmp(&b.created_at))
+            } else {
+                None
+            }
+        })
 }
 
 /// 判定工作单是否满足 ready（素材齐备 + 必填事实字段已填）
@@ -2603,16 +2831,21 @@ mod tests {
                 "product_name" => "丸美氨基酸洗面奶".to_string(),
                 "care_focus" => "洗完水润不紧绷".to_string(),
                 "cta_type" => "到店咨询了解".to_string(),
+                "quality_claim" => "一客一用".to_string(),
+                "treatment_name" => "深海藻清洁".to_string(),
+                "price_info" => "两次200分钟".to_string(),
+                "business_name" => "丸美".to_string(),
                 _ => String::new(),
             }
         };
         let banned_cta = ["到店", "咨询", "预约", "私信", "下单", "点击"];
         let cases: Vec<(ScriptTemplate, Vec<CopyPreset>)> = vec![
-            (t8_store_visit_seed(), t8_copy_presets_seed()),
+            (t8_beauty_visit_seed(), t8_beauty_copy_presets_seed()),
             (t9_product_intro_seed(), t9_copy_presets_seed()),
         ];
         for (t, presets) in cases {
-            assert_eq!(t.segments.len(), 4, "{} 应为 4 段", t.name);
+            let expected_segs = if t.id == "t8_beauty_visit" { 6 } else { 4 };
+            assert_eq!(t.segments.len(), expected_segs, "{} 应为 {} 段", t.name, expected_segs);
             assert_eq!(t.segments.last().unwrap().key, "store_cta");
             let budgets: BTreeMap<&str, u32> = t
                 .segments
@@ -2639,7 +2872,7 @@ mod tests {
                     );
                 }
                 let mut facts = BTreeMap::new();
-                for f in ["product_name", "care_focus", "cta_type"] {
+                for f in ["product_name", "care_focus", "cta_type", "quality_claim", "treatment_name", "price_info", "business_name"] {
                     facts.insert(f.to_string(), example(f));
                 }
                 for (k, v) in &p.values {
@@ -2676,7 +2909,7 @@ mod tests {
             }
         }
         let all = builtin_copy_presets_seed();
-        for tid in ["t7_store_traffic", "t8_store_visit", "t9_product_intro"] {
+        for tid in ["t7_store_traffic", "t8_beauty_visit", "t9_product_intro"] {
             assert!(
                 all.iter().any(|p| p.template_id == tid),
                 "多模板台词库播种缺少 {}",

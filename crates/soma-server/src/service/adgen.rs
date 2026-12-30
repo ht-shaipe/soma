@@ -10,7 +10,7 @@ use base64::Engine;
 use soma_core::workorder::{
     probe_media, render_prompt, AdProject, AdSegment, ProjectMaterial, ScriptTemplate,
     SEG_SOURCE_AI, SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
-    SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, VALIDATION_REJECT,
+    SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO,
 };
 use soma_core::{error::SomaError, utils};
 use std::future::Future;
@@ -430,16 +430,10 @@ fn collect_reference_images(
         .find(|s| s.key == segment_key)
         .ok_or_else(|| SomaError::VideoGen(format!("段 {} 不在模板中", segment_key)))?;
 
-    // 当前版本 = 该槽位最新一条非拒收记录（与拍摄清单/分镜台同一口径）
+    // 当前版本 = 该槽位最新一条非拒收记录（与拍摄清单/分镜台同一口径）；
+    // 照片槽跨段复用（2026-12-30 拍板，见 soma_core::workorder::current_slot_material）
     let current_of = |slot_code: &str| -> Option<&ProjectMaterial> {
-        materials
-            .iter()
-            .filter(|m| {
-                m.segment_key == segment_key
-                    && m.slot_code == slot_code
-                    && m.validation.status != VALIDATION_REJECT
-            })
-            .max_by(|a, b| a.created_at.cmp(&b.created_at))
+        soma_core::workorder::current_slot_material(&materials, segment_key, slot_code, true)
     };
 
     let mut images: Vec<String> = Vec::new();

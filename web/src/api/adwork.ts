@@ -47,6 +47,8 @@ export interface ScriptTemplate {
   name: string
   version: string
   status: string
+  /** 行业标识（美肤/餐饮/健身…），用于开单时按行业筛选模板；旧数据默认"美肤" */
+  industry?: string
   segments: TemplateSegment[]
 }
 
