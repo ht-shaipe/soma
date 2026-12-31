@@ -156,7 +156,9 @@ impl AdStore {
     fn seed_builtin_templates(&self) -> Result<(), String> {
         let t1 = soma_core::workorder::t1_product_ad_seed();
         let t7 = soma_core::workorder::t7_store_traffic_seed();
-        self.seed_template(&t1, Some(&["1.0.0"]))?;
+        // T1 v1.2.0（2026-12-31 分镜编排层）：全片视觉基线 / 两章四镜 / continuity 契约链 / shot_no
+        // T1 v1.3.0（2026-12-31 镜头逻辑审计）：补 transition_logic 与剪辑标签；①④补口型/去播报腔/产品一致性
+        self.seed_template(&t1, Some(&["1.0.0", "1.1.0", "1.2.0"]))?;
         // T7 v1.4.12（2026-12-29）：全段一致性审计修复——②背景服从[@图1]（去硬编码白台面/瓶群）；
         // ②③④统一主角第一人称自述；③花字去号召化、④补 {cta_type} 花字（号召唯一归属）
         // T7 v1.4.13（2026-12-29）：台词库评审整改——①叙事视角去因果化改体验式表述
@@ -164,12 +166,14 @@ impl AdStore {
         //   套3 痛点状态反转改探秘产品好奇（减少状态改善暗示）
         // T7 v1.4.15（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}；
         //   care_focus 扩到 10 个（前5实物+后5护理，T7/T8/T9 共用）
+        // T7 v1.5.0（2026-12-31 分镜编排层）：全片视觉基线 / 两章四镜 / continuity 双向契约 / shot_no
+        // T7 v1.6.0（2026-12-31 镜头逻辑审计）：提示词去重风格句；补 transition_logic 与剪辑标签
         self.seed_template(
             &t7,
             Some(&[
                 "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4",
                 "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12", "1.4.13",
-                "1.4.14",
+                "1.4.14", "1.4.15", "1.5.0",
             ]),
         )?;
         // 2026-12-29 内容类型扩展第一批：T8 美肤探店 / T9 产品介绍（首启插入，不改用户版本）
@@ -198,13 +202,23 @@ impl AdStore {
         //   静物摆拍无事件是分镜跳跃感来源之一；升级链补漏 2.2.2
         // T8 v2.2.4（2026-12-30）：②进店段改单事件镜头（缓慢平稳前推靠近前台），
         //   原 prompt 信息过载导致画面晃动、场景跑偏
+        // T8 v2.2.5（2026-12-30）：③产品段防手机边框（禁边框包装条款 + 去「抖音/手机」措辞）
+        // T8 v2.2.6（2026-12-30）：⑤价格段改事件镜头（手翻多页价目册 + 场景锚定参考图 + 防手机框）
+        // T8 v2.2.7（2026-12-31）：⑥CTA 段改半身手势版（腰部以上入画+招手邀请+景别恒定约束，与①区分）
+        // T8 v2.2.8（2026-12-31）：①⑥口播去播报腔（时长 3→4s、台词预算放宽、三套口播台词改口语长句、prompt 禁播报腔）
+        // T8 v2.3.0（2026-12-31）：段间衔接注入（拼接感整改）——①~⑤段加 continuity_out（本段结束状态），
+        //   render_prompt 渲染下一段时自动前置「镜头衔接」承接语；口播 LLM 同步改连续叙述输出
+        // T8 v3.0.0（2026-12-31）：分镜编排层——三章六镜 + 全片视觉基线 + continuity_in/out 双向契约；
+        //   槽位重排 V1→②（进店跟拍）、新增 V2→④（护理区）；章节化默认台词库（旧套保留可切回）
         // T9 v1.0.1（2026-12-29）：外部评审整改——台词通用化（去瓶装偏向）+ CTA 去重
         // T9 v1.0.2（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}
         // T9 v1.0.3（2026-12-29）：①加英文反磨皮关键词+强化产品文字约束；③强化弧线环拍轨迹（与②正面推近拉开差异）
         // T9 v1.0.4（2026-12-29）：①时长8→6秒+连续动作链+节奏约束（消除开场拖沓）
         // T9 v1.0.5（2026-12-29）：①语速约束（brisk pace）+产品展示改手指遮挡小字只露Logo
-        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3"]))?;
-        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4"]))?;
+        // T9 v1.1.0（2026-12-31 分镜编排层）：全片视觉基线 / 三章四镜 / continuity 契约链 / shot_no
+        // T9 v1.2.0（2026-12-31 镜头逻辑审计）：①瘦身至 290 字（原 468 触发 560 截断）；补 transition_logic
+        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.3.0"]))?;
+        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0"]))?;
         Ok(())
     }
 
@@ -265,28 +279,117 @@ impl AdStore {
         Ok(())
     }
 
-    /// 播种内置台词库（2026-12-29，多模板版）：按模板分组，每个模板当前没有任何台词库时才播
-    /// （保护后台增删改），已有数据（哪怕用户改过/删过）不覆盖也不补播
+    /// 播种内置台词库（2026-12-29，多模板版；2026-12-31 改为按 id 补种）
+    ///
+    /// - 逐条按 id 判断：库里没有才插入（保护后台增删改，用户改过的同 id 记录不覆盖）
+    /// - 按 id 补种使模板升级能带来新台词套（如 T8 v3 的「章节承接」默认套），
+    ///   同时旧套原样保留，运营可切回做对照
     fn seed_builtin_copy_presets(&self) -> Result<(), String> {
         let presets = soma_core::workorder::builtin_copy_presets_seed();
-        // 按 template_id 分组（BTreeMap 保证播种日志顺序稳定）
-        let mut by_template: std::collections::BTreeMap<String, Vec<CopyPreset>> =
-            std::collections::BTreeMap::new();
-        for p in presets {
-            by_template.entry(p.template_id.clone()).or_default().push(p);
-        }
-        for (template_id, list) in by_template {
-            if !self.list_copy_presets(&template_id)?.is_empty() {
+        let mut inserted = 0usize;
+        for p in &presets {
+            if self.get_copy_preset(&p.id)?.is_some() {
                 continue;
             }
-            for p in &list {
-                self.save_copy_preset(p)?;
-            }
+            self.save_copy_preset(p)?;
+            inserted += 1;
+        }
+        if inserted > 0 {
             log::info!(
-                "内置台词库已播种：{} 套（模板 {}）",
-                list.len(),
-                template_id
+                "内置台词库已补种：{} 套（共 {} 套内置）",
+                inserted,
+                presets.len()
             );
+        }
+        self.migrate_t8_v3_preset_quality_line()?;
+        self.migrate_t7_t9_copy_lines()?;
+        Ok(())
+    }
+
+    /// 台词库批量定点修正（2026-12-31 镜头逻辑审计）：T7/T9 的台词库改为
+    /// 「不重复产品名 + ③内容/④CTA 功能分离」。只替换**逐字段完全等于旧内置原文**的行，
+    /// 用户改过的行不动；旧套 id 不变，避免开单默认套漂移。
+    fn migrate_t7_t9_copy_lines(&self) -> Result<(), String> {
+        type Line<'a> = (&'a str, &'a str, &'a str);
+        let t7: &[Line] = &[
+            ("product_pitch", "这瓶{product_name}，{care_focus}。", "就是这瓶，{care_focus}。"),
+            ("store_guide", "不知道怎么选，先让顾问介绍下。", "店里有顾问一对一，教你怎么选。"),
+            ("product_pitch", "回购的{product_name}，{care_focus}。", "回购的第二瓶，{care_focus}。"),
+            ("store_guide", "不用只看视频，感兴趣能现场体验。", "店里能上手试，顾问会讲清用法。"),
+            ("product_pitch", "日常用{product_name}，{care_focus}。", "日常就靠它，{care_focus}。"),
+            ("store_guide", "想试的话，现场顾问会耐心教。", "不清楚的，现场顾问会耐心答疑。"),
+            ("friend_hook", "你最近怎么老往这家店跑？", "咋老往这家店跑？"),
+            ("product_pitch", "店里的{product_name}，{care_focus}。", "店里同款，{care_focus}。"),
+            ("friend_hook", "你最近天天加班咋不显累？", "天天加班咋不显累？"),
+            ("product_pitch", "我常备{product_name}，{care_focus}。", "外出也带着它，{care_focus}。"),
+            ("product_pitch", "外出必带{product_name}，{care_focus}。", "外出也带着它，{care_focus}。"),
+        ];
+        let t9: &[Line] = &[
+            ("product_pitch", "这个{product_name}，{care_focus}。", "就是它，{care_focus}。"),
+            // 上一版迁移曾把 T9 误套成 T7 的「就是这瓶」，这里纠正（仅 T9 模板内生效）
+            ("product_pitch", "就是这瓶，{care_focus}。", "就是它，{care_focus}。"),
+            ("product_scene", "日常都用得上，很省心。", "早晚洗漱都用得上，很省心。"),
+            ("cta_copy", "想试同款的，{cta_type}就行。", "用着顺手，想试同款{cta_type}就行。"),
+            ("product_hook", "这个{product_name}，最近在用。", "这瓶{product_name}，我用了挺久。"),
+            ("product_pitch", "{product_name}，{care_focus}。", "用了这么久，{care_focus}。"),
+            ("product_scene", "放在手边，顺手就用。", "放在洗漱台上，顺手就拿。"),
+            ("cta_copy", "心动的，{cta_type}就行。", "想试试的，{cta_type}了解下。"),
+            ("product_scene", "日常用起来，简单不费事。", "日常早晚用，简单不费事。"),
+            ("cta_copy", "感兴趣的，{cta_type}吧。", "感兴趣的，{cta_type}了解。"),
+        ];
+        for (tid, pairs) in [("t7_store_traffic", t7), ("t9_product_intro", t9)] {
+            for mut p in self.list_copy_presets(tid)? {
+                let mut changed = false;
+                for (key, old, new) in pairs {
+                    if p.values.get(*key).map(|v| v.as_str()) == Some(*old) {
+                        p.values.insert((*key).to_string(), (*new).to_string());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    p.updated_at = now_iso();
+                    self.save_copy_preset(&p)?;
+                    log::info!("台词库 {}（{}）已按镜头逻辑审计修正", p.id, tid);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 台词库定点修正（2026-12-31）：T8 v3 默认套 `quality_pitch` 原文
+    /// 「环境不错，用品也是{quality_claim}。」在事实值为「用品独立包装」时渲染成
+    /// 「用品也是用品独立包装」重复病句。只匹配这条**确切原文**才改，不碰用户改过的版本。
+    fn migrate_t8_v3_preset_quality_line(&self) -> Result<(), String> {
+        const PID: &str = "t8_preset_avoid_pitfalls_v3";
+        const OLD: &str = "环境不错，用品也是{quality_claim}。";
+        const NEW: &str = "环境不错，{quality_claim}，细节到位。";
+        if let Some(mut p) = self.get_copy_preset(PID)? {
+            if p.values.get("quality_pitch").map(|v| v.as_str()) == Some(OLD) {
+                p.values.insert("quality_pitch".to_string(), NEW.to_string());
+                p.updated_at = now_iso();
+                self.save_copy_preset(&p)?;
+                log::info!("内置台词库 {} 已修正 quality_pitch 重复病句", PID);
+            }
+            // 同批修正：④ 段原文「护理区干净，{treatment_name}用品摆得整齐。」在长项目名下会
+            // 挤爆 18 字预算，且与⑤「看完环境…说下价格」形成两次价格预告。改成「也专业」收尾。
+            const OLD_T: &str = "护理区干净，{treatment_name}用品摆得整齐。";
+            const NEW_T: &str = "护理区干净，{treatment_name}也专业。";
+            if p.values.get("treatment_desc1").map(|v| v.as_str()) == Some(OLD_T) {
+                p.values.insert("treatment_desc1".to_string(), NEW_T.to_string());
+                p.updated_at = now_iso();
+                self.save_copy_preset(&p)?;
+                log::info!("内置台词库 {} 已修正 treatment_desc1 收尾（避免与⑤重复预告价格）", PID);
+            }
+            // 同批修正：⑤ 原文「看完环境和用品，说下价格。」承接不到④（护理区），
+            // 改为「护理区也看了，说下价格。」让④→⑤有明确话头，且同字数（12）。
+            const OLD_P: &str = "看完环境和用品，说下价格。";
+            const NEW_P: &str = "护理区也看了，说下价格。";
+            if p.values.get("price_pitch").map(|v| v.as_str()) == Some(OLD_P) {
+                p.values.insert("price_pitch".to_string(), NEW_P.to_string());
+                p.updated_at = now_iso();
+                self.save_copy_preset(&p)?;
+                log::info!("内置台词库 {} 已修正 price_pitch 承接（④护理区→⑤价格）", PID);
+            }
         }
         Ok(())
     }
@@ -1125,8 +1228,11 @@ mod tests {
         // 重复播种幂等：不重复、不覆盖用户改动
         store.seed_builtin_copy_presets().unwrap();
         assert_eq!(store.list_copy_presets("t7_store_traffic").unwrap().len(), 5);
-        // 2026-12-29 多模板播种：T8/T9 各 3 套也一并播下
-        assert_eq!(store.list_copy_presets("t8_beauty_visit").unwrap().len(), 3);
+        // 2026-12-29 多模板播种：T9 3 套；T8 3+1 套（v3 章节承接默认套于 2026-12-31 补种）
+        assert_eq!(store.list_copy_presets("t8_beauty_visit").unwrap().len(), 4);
+        // v3 默认套生效且唯一默认
+        let t8_presets = store.list_copy_presets("t8_beauty_visit").unwrap();
+        assert_eq!(t8_presets.iter().filter(|p| p.is_default).count(), 1);
         assert_eq!(store.list_copy_presets("t9_product_intro").unwrap().len(), 3);
 
         // 新增一套并设为默认 → 旧默认被互斥清除
@@ -1162,11 +1268,41 @@ mod tests {
         let t9 = store.get_template("t9_product_intro").unwrap().expect("T9 未播种");
         assert_eq!(t8.segments.len(), 6);
         assert_eq!(t9.segments.len(), 4);
-        // 幂等：再播不报错、版本不变
+        // 幂等：再播不报错、版本不变（v3.0.0 分镜编排层）
         store.seed_builtin_templates().unwrap();
         assert_eq!(
             store.get_template("t8_beauty_visit").unwrap().unwrap().version,
-            "2.2.4"
+            "3.0.0"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 升级链（2026-12-31）：库里是未改动的内置旧版（2.2.8，段无 continuity_out）→
+    /// 重启播种随代码升级到 3.0.0 并带上章节/视觉基线/衔接字段；2.3.0 也在升级链内
+    #[test]
+    fn test_t8_upgrade_chain_2_2_8_to_3_0_0() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        // 模拟上次启动播种后的库状态：v2.2.8、①~⑤无 continuity_out
+        let mut old = soma_core::workorder::t8_beauty_visit_seed();
+        old.version = "2.2.8".to_string();
+        for seg in &mut old.segments {
+            seg.continuity_out = None;
+        }
+        store.seed_template(&old, None).unwrap();
+        // 本次启动播种：2.2.8 在 upgrade_from 列表 → 升级为当前种子
+        store.seed_builtin_templates().unwrap();
+        let t8 = store
+            .get_template("t8_beauty_visit")
+            .unwrap()
+            .expect("T8 应存在");
+        assert_eq!(t8.version, "3.0.0");
+        assert!(
+            t8.segments[0].continuity_out.is_some(),
+            "升级后①段应带 continuity_out"
         );
         let _ = std::fs::remove_file(&path);
     }

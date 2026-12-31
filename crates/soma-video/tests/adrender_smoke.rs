@@ -171,7 +171,7 @@ fn test_three_stage_compose_smoke() {
     let mut audios = Vec::new();
     for (i, s) in plan.segments.iter().enumerate() {
         let out = dir.join("audio").join(format!("{}.wav", s.segment_key));
-        adrender::extract_segment_audio(&ff, s, offsets[i], &out.to_string_lossy())
+        adrender::extract_segment_audio(&ff, s, offsets[i], 0.0, &out.to_string_lossy())
             .expect("音频抽取失败");
         audios.push(out.to_string_lossy().to_string());
     }

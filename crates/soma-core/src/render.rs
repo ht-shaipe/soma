@@ -59,10 +59,14 @@ pub struct SubtitleCue {
 
 impl SubtitleCue {
     /// 是否为顶部花字样式
+    ///
+    /// 顶部样式 = `title_*`（黄字/贴纸）+ `price_big`（价格大字）。
+    /// 曾经只认 `title_` 前缀，导致 T8 ⑤ 段的 `price_big` 被当成底部字幕，
+    /// 与同段字幕叠在一起（2026-12-31 成片实测帧发现）。
     pub fn is_title(&self) -> bool {
         self.style
             .as_deref()
-            .map(|s| s.starts_with("title_"))
+            .map(|s| s.starts_with("title_") || s == "price_big")
             .unwrap_or(false)
     }
 }

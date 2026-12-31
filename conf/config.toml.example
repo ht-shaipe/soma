@@ -72,6 +72,11 @@ video_gen_timeout = 300
 # 可选：直接指定已有 Vidu 克隆音色 id，跳过克隆环节（零克隆费）；
 # 注意 Vidu 复刻音色 168h 未通过 TTS 调用即删除（每次渲染自然续期）
 # vidu_clone_voice_id = "soma_host_v1"
+# 可选：BGM 连续垫底（aloop 自动铺满全片），消「一句话一个场景」翻页感；
+# 文件不存在时成片按无配乐处理（QC 提示）。请用可商用曲库（如 Mixkit 免费许可）
+# ad_bgm_path = "resource/bgm/traveling_along_mixkit.mp3"
+# BGM 音量（0~1，缺省 0.3）：纯氛围不抢旁白建议 0.12~0.2
+# ad_bgm_volume = 0.16
 
 [models.text]
 # 文本类模型：意图/脚本/旁白/解说文章/分段/字幕翻译

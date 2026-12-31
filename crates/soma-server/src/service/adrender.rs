@@ -30,7 +30,7 @@ use crate::service::notify_hook::fire_adwork_event;
 /// 字幕单行最大字数（9:16 竖屏；横屏可再放宽）
 const SUBTITLE_MAX_CHARS: usize = 14;
 /// 文案硬拦截倍率（超预算 1.15 倍不允许开始合成）
-const COPY_HARD_LIMIT: f64 = 1.15;
+pub const COPY_HARD_LIMIT: f64 = 1.15;
 /// 段时长容差（秒）
 const DURATION_TOLERANCE_SECS: f64 = 1.0;
 /// 成片总时长容差（相对 Σtarget 的比例 + 固定余量）
@@ -422,7 +422,11 @@ fn build_plan(
     let mut ai_count = 0usize;
     let mut offset = 0.0_f64;
 
-    for (seg_idx, seg) in template.segments.iter().enumerate() {
+    // §10.2：排序权威统一走 ordered_segments（章节→shot_no→数组序）
+    for (seg_idx, seg) in soma_core::workorder::ordered_segments(&template)
+        .iter()
+        .enumerate()
+    {
         let target = seg.target_duration_secs;
         let record = seg_by_key.get(seg.key.as_str()).copied();
 
@@ -465,6 +469,9 @@ fn build_plan(
                                 .map(|p| Path::new(p).exists())
                                 .unwrap_or(false) =>
                     {
+                        // 旁白段回退到 Vidu 画面同样消耗积分：计入成本预估（此前只统计 ai_host，
+                        // 实测一条 6 镜片实际调 Vidu 6 次、预估只算 2 次，成本被低估 3 倍）
+                        ai_count += 1;
                         r.ai_video_path.clone().unwrap_or_default()
                     }
                     _ if seg.prompt_template.is_some() => {
@@ -529,15 +536,25 @@ fn build_plan(
                     .cloned()
                     .unwrap_or_default();
                 let chars = count_copy_chars(&text);
-                if chars as f64 > budget as f64 * COPY_HARD_LIMIT {
-                    blockers.push(format!(
-                        "段「{}」文案「{}」{} 字，超过预算 {} 字（上限 {:.0} 字），请先精简",
-                        seg.title,
-                        cf.label,
-                        chars,
-                        budget,
-                        budget as f64 * COPY_HARD_LIMIT
-                    ));
+                // 上限取整（floor）并与比较同口径：18 字预算 → 硬上限 20 字（20.7 不进位）
+                let hard_limit = (budget as f64 * COPY_HARD_LIMIT).floor() as usize;
+                let manual = project
+                    .copy_meta
+                    .get(&cf.key)
+                    .map(|m| m == "manual")
+                    .unwrap_or(false);
+                if chars > hard_limit {
+                    blockers.push(if manual {
+                        format!(
+                            "段「{}」手写文案「{}」{} 字，超过预算 {} 字（上限 {} 字），请手动精简",
+                            seg.title, cf.label, chars, budget, hard_limit
+                        )
+                    } else {
+                        format!(
+                            "段「{}」文案「{}」{} 字，超过预算 {} 字（上限 {} 字），请先精简",
+                            seg.title, cf.label, chars, budget, hard_limit
+                        )
+                    });
                 } else if chars > budget as usize {
                     warnings.push(format!(
                         "段「{}」文案「{}」{} 字略超预算 {} 字，成片旁白可能偏长",
@@ -970,7 +987,6 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
                         tts_cache_save(&out, &fp);
                         line_paths.push(out);
                     }
-                    Ok(_) => line_paths.push(out),
                     Err(e) => {
                         fail_render(
                             run_id,
@@ -1128,11 +1144,25 @@ fn run_render(run_id: &str) -> Result<(), SomaError> {
     update_render(run_id, RENDER_STAGE_AUDIO, 48);
     let mut seg_audios: Vec<String> = Vec::new();
     for (idx, seg) in plan.segments.iter().enumerate() {
+        // J-cut：旁白→旁白切换时，本段旁白比画面提前 0.35s 入声（声音先走），
+        // 切换点落在句中，消除「一句话一个场景」的翻页感。
+        // 口播段（ai_host 原声绑定口型）不可移；旁白接口播（⑤→⑥）也不提前——
+        // 提前会让旁白尾巴与⑥口播人声叠音。
+        let lead = if idx > 0
+            && seg.audio.source == AUDIO_SOURCE_TTS
+            && plan.segments[idx - 1].audio.source == AUDIO_SOURCE_TTS
+        {
+            soma_video::adrender::AD_TTS_JCUT_LEAD_SECS
+        } else {
+            0.0
+        };
         let out = audio_dir
             .join(format!("{}.wav", seg.segment_key))
             .to_string_lossy()
             .to_string();
-        if let Err(e) = soma_video::adrender::extract_segment_audio(&ff, seg, offsets[idx], &out) {
+        if let Err(e) =
+            soma_video::adrender::extract_segment_audio(&ff, seg, offsets[idx], lead, &out)
+        {
             fail_render(run_id, &format!("段「{}」音频处理失败：{}", seg.title, e));
             return Ok(());
         }

@@ -221,7 +221,13 @@ fn generate_one(
         )
         .ok_or_else(|| SomaError::VideoGen(format!("段 {} 无提示词模板", segment_key)))?,
     };
-    let prompt = format!("{}{}", prompt.trim_end(), REALISTIC_STYLE_SUFFIX);
+    // 全局写实后缀只兜底「无视觉基线」的模板（§10.2 原则三：全片视觉基线只有一份）；
+    // 带 visual_style 的模板由 render_prompt v2 在开头注入基线，重复追加会双份叠加稀释指令
+    let prompt = if template.visual_style.is_some() {
+        prompt
+    } else {
+        format!("{}{}", prompt.trim_end(), REALISTIC_STYLE_SUFFIX)
+    };
 
     // 台词快照：该段 copy_fields 对应的文案值拼接（M3 合成字幕/对账用）
     let copy_text = seg

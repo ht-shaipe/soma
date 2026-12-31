@@ -312,15 +312,23 @@ pub fn overlay_subtitles(
 /// Stage B 单段：抽取/生成音轨，补静音到段长，延迟到段偏移，写入独立 wav
 ///
 /// `offset_secs` 是该段在成片中的起点；`delay_ms` 是段内留白。
+/// J-cut 旁白提前入声量（秒）：旁白→旁白切换时声音比画面先入 0.35s，
+/// 切换点落在句中，消「一句话一个场景」的翻页感（渲染层 v2.2.7 同期引入）
+pub const AD_TTS_JCUT_LEAD_SECS: f64 = 0.35;
+
 pub fn extract_segment_audio(
     ff: &Ffmpeg,
     seg: &SegmentRenderPlan,
     offset_secs: f64,
+    lead_secs: f64,
     output: &str,
 ) -> Result<(), SomaError> {
     ensure_parent(output)?;
     let target = seg.target_duration_secs;
-    let delay_ms = (offset_secs * 1000.0) as u32 + seg.audio.delay_ms;
+    // J-cut（v2.2 渲染层）：旁白比画面提前 lead_secs 入声（声音先走，切换点落在句中），
+    // 消除「一句话一个场景」的翻页感。仅在旁白→旁白切换时由调用方传入非 0。
+    // atrim=0:target 在延迟前截断，保证提前入声不会把内容挤进下一段（尾不越界）。
+    let delay_ms = (((offset_secs - lead_secs).max(0.0)) * 1000.0) as u32 + seg.audio.delay_ms;
     let volume = seg.audio.volume.clamp(0.0, 2.0);
 
     if seg.audio.source == AUDIO_SOURCE_NONE {
@@ -331,7 +339,7 @@ pub fn extract_segment_audio(
     if seg.audio.source == AUDIO_SOURCE_TTS && ambient > 0.0 {
         // 环境音垫底：段视频原声（Vidu 环境声/实拍环境声）压低混在 TTS 旁白下面。
         // 生成失败（如源视频音轨损坏）自动降级回纯旁白，不阻塞渲染。
-        match extract_segment_audio_with_ambient(ff, seg, offset_secs, ambient, output) {
+        match extract_segment_audio_with_ambient(ff, seg, offset_secs, lead_secs, ambient, output) {
             Ok(_) => return Ok(()),
             Err(e) => {
                 log::warn!(
@@ -389,13 +397,14 @@ pub fn extract_segment_audio(
     run(ff, &args)
 }
 
-/// 带环境音垫底的 TTS 段混音：[0]=TTS 旁白（响度归一+段内延迟），
-/// [1]=段视频原声（压低到 ambient_volume，从段起点铺满全段），amix 叠加
+/// 带环境音垫底的 TTS 段混音：[0]=TTS 旁白（响度归一+段内延迟，J-cut 提前 lead_secs）、
+/// [1]=段视频原声（压低到 ambient_volume，从段起点铺满全段，始终与画面对齐），amix 叠加
 /// （normalize=0 不衰减，保持旁白响度与 QC 断言口径一致）
 fn extract_segment_audio_with_ambient(
     ff: &Ffmpeg,
     seg: &SegmentRenderPlan,
     offset_secs: f64,
+    lead_secs: f64,
     ambient_volume: f32,
     output: &str,
 ) -> Result<(), SomaError> {
@@ -407,7 +416,7 @@ fn extract_segment_audio_with_ambient(
     }
     ensure_parent(output)?;
     let target = seg.target_duration_secs;
-    let delay_ms = (offset_secs * 1000.0) as u32 + seg.audio.delay_ms;
+    let delay_ms = (((offset_secs - lead_secs).max(0.0)) * 1000.0) as u32 + seg.audio.delay_ms;
     let amb_delay_ms = (offset_secs * 1000.0) as u32;
     let volume = seg.audio.volume.clamp(0.0, 2.0);
 

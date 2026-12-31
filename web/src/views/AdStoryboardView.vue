@@ -250,6 +250,54 @@
       </template>
     </el-dialog>
 
+    <!-- §10 分镜编排层：全片视觉基线 + 整片叙述要求（无基线模板不显示） -->
+    <el-collapse
+      v-if="storyboard.visual_style || storyboard.narration_flow"
+      class="sb-orchestration"
+    >
+      <el-collapse-item name="baseline">
+        <template #title>
+          <span class="orchestration-title">
+            {{ t('adStoryboard.orchestrationTitle') }}
+            <el-tag v-if="storyboard.visual_style" size="small" effect="plain">
+              {{ storyboard.visual_style.name }}
+            </el-tag>
+          </span>
+        </template>
+        <div v-if="storyboard.visual_style" class="baseline-grid">
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselinePalette') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.palette }}</span>
+          </div>
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselineLighting') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.lighting }}</span>
+          </div>
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselineCamera') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.camera }}</span>
+          </div>
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselineShotScale') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.shot_scale }}</span>
+          </div>
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselineTexture') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.texture }}</span>
+          </div>
+          <div class="baseline-row">
+            <span class="baseline-key">{{ t('adStoryboard.baselineNegatives') }}</span>
+            <span class="baseline-val">{{ storyboard.visual_style.negatives.join('、') }}</span>
+          </div>
+        </div>
+        <div v-if="storyboard.narration_flow" class="baseline-row narration-flow">
+          <span class="baseline-key">{{ t('adStoryboard.narrationFlow') }}</span>
+          <span class="baseline-val">{{ storyboard.narration_flow }}</span>
+        </div>
+        <p class="baseline-hint">{{ t('adStoryboard.baselineHint') }}</p>
+      </el-collapse-item>
+    </el-collapse>
+
     <!-- 主体：时间轴卡片列表（按模板段顺序） -->
     <el-empty v-if="!loading && segments.length === 0" :description="t('adStoryboard.empty')" />
     <el-timeline v-else class="sb-timeline">
@@ -260,6 +308,42 @@
         :type="segTimelineType(seg)"
         placement="top"
       >
+        <!-- 章节头：第一次遇到该章节时插入（无章节模板不显示） -->
+        <div v-if="isChapterFirst(idx)" class="chapter-head">
+          <div class="chapter-title-row">
+            <span class="chapter-title">{{ seg.chapter_title }}</span>
+            <span class="chapter-budget">
+              {{ t('adStoryboard.chapterBudget', {
+                secs: formatSecs(chapterOf(seg)?.duration_secs ?? 0),
+                chars: chapterOf(seg)?.chars ?? 0,
+                budget: chapterOf(seg)?.char_budget ?? 0
+              }) }}
+            </span>
+          </div>
+          <div v-if="chapterOf(seg)?.goal" class="chapter-goal">{{ chapterOf(seg)?.goal }}</div>
+        </div>
+
+        <!-- 衔接契约：上一镜结尾 → 本镜开头（有字段才显示） -->
+        <div v-if="contractOf(seg, idx)" class="contract-block">
+          <div class="contract-flow">
+            <span v-if="contractOf(seg, idx)?.out" class="contract-part">
+              <span class="contract-key">{{ t('adStoryboard.contractPrev') }}</span>
+              {{ contractOf(seg, idx)?.out }}
+            </span>
+            <span v-if="contractOf(seg, idx)?.out && contractOf(seg, idx)?.in" class="contract-arrow">→</span>
+            <span v-if="contractOf(seg, idx)?.in" class="contract-part">
+              <span class="contract-key">{{ t('adStoryboard.contractNext') }}</span>
+              {{ contractOf(seg, idx)?.in }}
+            </span>
+            <el-tag v-if="seg.shot_transition" size="small" effect="plain" class="contract-tag">
+              {{ t('adStoryboard.shotTransition', { mode: seg.shot_transition }) }}
+            </el-tag>
+          </div>
+          <div v-if="seg.transition_logic" class="contract-logic">
+            {{ t('adStoryboard.transitionLogic') }}{{ seg.transition_logic }}
+          </div>
+        </div>
+
         <el-card class="seg-card" :class="{ 'seg-card-generating': isGenerating(seg) }" shadow="never">
           <template #header>
             <div class="seg-header">
@@ -274,6 +358,15 @@
               <el-tag v-else size="small" :type="segHasMaterial(seg) ? 'success' : 'danger'" effect="plain">
                 {{ segHasMaterial(seg) ? t('adStoryboard.slotsReady') : t('adStoryboard.slotsMissing') }}
               </el-tag>
+              <el-tooltip
+                v-if="storyboard.visual_style && seg.edited_prompt"
+                :content="t('adStoryboard.detachedHint')"
+                placement="top"
+              >
+                <el-tag size="small" type="warning" effect="plain">
+                  {{ t('adStoryboard.detachedTag') }}
+                </el-tag>
+              </el-tooltip>
             </div>
           </template>
 
@@ -776,7 +869,31 @@ async function onQualityChange(q: string) {
   }
 }
 const segments = computed(() => storyboard.value.segments ?? [])
+const chapters = computed(() => storyboard.value.chapters ?? [])
 const blockers = computed(() => storyboard.value.blockers ?? [])
+
+/** §10：章节查找（无章节模板返回 undefined） */
+function chapterOf(seg: StoryboardSegmentView) {
+  if (!seg.chapter_key) return undefined
+  return chapters.value.find((c) => c.key === seg.chapter_key)
+}
+
+/** 当前镜是否为所在章节的第一镜（用于插入章节头） */
+function isChapterFirst(idx: number) {
+  const seg = segments.value[idx]
+  if (!seg?.chapter_key) return false
+  const prev = segments.value[idx - 1]
+  return !prev || prev.chapter_key !== seg.chapter_key
+}
+
+/** 相邻镜衔接契约：上一镜 continuity_out → 本镜 continuity_in（都没有则返回 null） */
+function contractOf(seg: StoryboardSegmentView, idx: number) {
+  const prev = segments.value[idx - 1]
+  const out = prev?.continuity_out?.trim() || ''
+  const inn = seg.continuity_in?.trim() || ''
+  if (!out && !inn) return null
+  return { out, in: inn }
+}
 const warnings = computed(() => storyboard.value.warnings ?? [])
 
 /** 文案编辑副本：copy_key → 当前文本（基线在 segments.copies.value，改动 = 两者之差） */
@@ -2270,5 +2387,134 @@ function formatMetrics(json: string): string {
   font-weight: 600;
   color: var(--el-color-warning);
   font-variant-numeric: tabular-nums;
+}
+
+/* ===== §10 分镜编排层：基线 / 章节 / 衔接契约 ===== */
+.sb-orchestration {
+  margin: 16px 0;
+  padding: 4px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: var(--el-fill-color-lighter);
+}
+
+.orchestration-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.baseline-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.baseline-row {
+  display: flex;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.baseline-key {
+  flex: 0 0 76px;
+  color: var(--el-text-color-secondary);
+}
+
+.baseline-val {
+  color: var(--el-text-color-regular);
+}
+
+.narration-flow {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.baseline-hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.chapter-head {
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+  border-radius: 6px;
+}
+
+.chapter-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.chapter-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.chapter-budget {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+.chapter-goal {
+  margin-top: 4px;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+}
+
+.contract-block {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--el-border-color);
+  border-radius: 6px;
+  background: var(--el-bg-color);
+}
+
+.contract-flow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+
+.contract-key {
+  color: var(--el-text-color-secondary);
+  margin-right: 4px;
+}
+
+.contract-arrow {
+  color: var(--el-color-primary);
+}
+
+.contract-tag {
+  margin-left: auto;
+}
+
+.contract-logic {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+
+@media (max-width: 640px) {
+  .baseline-row {
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .contract-tag {
+    margin-left: 0;
+  }
 }
 </style>

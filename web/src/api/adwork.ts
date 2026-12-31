@@ -388,6 +388,41 @@ export interface StoryboardSegmentView {
   /** AI 段成片（/storage/ 静态路径） */
   video_url: string | null
   final_duration_secs: number | null
+  /** §10 分镜编排层：所属章节与镜序 */
+  chapter_key: string | null
+  chapter_title: string | null
+  shot_no: number | null
+  /** 前后镜衔接契约（continuity_in 为本镜开头，continuity_out 为本镜结尾） */
+  continuity_in: string | null
+  continuity_out: string | null
+  /** 为什么能接上（仅展示，不进提示词） */
+  transition_logic: string | null
+  /** 剪辑手法标签（本轮不改变成片硬切） */
+  shot_transition: string | null
+  camera_motion: string | null
+}
+
+/** §10 分镜编排层：章节（叙事单位） */
+export interface StoryboardChapter {
+  key: string
+  title: string
+  goal: string
+  narration_goal: string
+  duration_secs: number
+  char_budget: number
+  chars: number
+  segment_keys: string[]
+}
+
+/** §10 分镜编排层：全片视觉基线 */
+export interface VisualStyle {
+  name: string
+  palette: string
+  lighting: string
+  camera: string
+  shot_scale: string
+  texture: string
+  negatives: string[]
 }
 
 /** M2：分镜台视图数据 */
@@ -397,6 +432,12 @@ export interface StoryboardData {
   segments: StoryboardSegmentView[]
   blockers: string[]
   warnings: string[]
+  /** §10：章节（空 = 无章节的旧模板） */
+  chapters?: StoryboardChapter[]
+  /** §10：全片视觉基线（null = 无基线，走全局写实后缀） */
+  visual_style?: VisualStyle | null
+  /** §10：整片叙述要求 */
+  narration_flow?: string | null
 }
 
 /** M2：storyboard_get 返回结构 */

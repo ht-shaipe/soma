@@ -20,12 +20,13 @@ use actix_multipart::Multipart;
 use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
-    auto_clip_video_if_too_long, auto_loop_video_if_too_short, check_readiness,
-    compliance_forbidden_note, count_copy_chars, find_compliance_violation,
-    normalize_group_label, render_copy_with_facts, render_prompt, transcode_image_to_jpeg,
-    validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback, ProjectMaterial,
-    ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED, SEG_STATUS_FAILED,
-    SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
+    auto_clip_video_if_too_long, auto_loop_video_if_too_short, chapter_copy_budgets,
+    check_readiness, compliance_forbidden_note, count_copy_chars, find_compliance_violation,
+    STATUS_ACCEPTED,
+    is_chapter_end, ordered_segments, normalize_group_label, render_copy_with_facts, render_prompt,
+    transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback,
+    ProjectMaterial, ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED,
+    SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
     SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT,
     STATUS_DONE, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
     VALIDATION_REJECT, VALIDATION_WARN,
@@ -1184,12 +1185,15 @@ fn extract_json_object(raw: &str) -> Option<String> {
     Some(raw[start..=end].to_string())
 }
 
-/// 调 LLM 生成文案并解析为 copy_key → 文案；失败返回 None（调用方决定降级）
+/// 调 LLM 生成文案并解析为 copy_key → 文案；失败返回 None（调用方决定降级）。
+/// §10.4 M5-a：chapter_aware/narration_flow 透传给 LLM（章节化模板启用章节规则与整片叙述要求）
 async fn try_generate_copies(
     provider: &str,
     facts_json: &str,
     segments_json: &str,
     context_note: &str,
+    chapter_aware: bool,
+    narration_flow: &str,
     conf: &crate::config::Config,
 ) -> Option<BTreeMap<String, String>> {
     let note = compliance_forbidden_note();
@@ -1199,6 +1203,8 @@ async fn try_generate_copies(
         segments_json,
         &note,
         context_note,
+        chapter_aware,
+        narration_flow,
         &conf.app,
     )
     .await
@@ -1377,6 +1383,9 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("工作单 {} 不存在", id))?;
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
+    // §10.4 M5-a：章节化模板 → 文案 LLM 启用章节规则（同章共用主语/章末留钩子）+ 章节预算校验
+    let has_chapters = !template.chapters.is_empty();
+    let narration_note = template.narration_flow.clone().unwrap_or_default();
 
     // 组装待填字段：manual 受保护/模板指定手写的字段跳过（force 时允许覆盖，用户显式点击 = 放弃手写版本）
     // 元组： (segment_key, copy_key, budget, label, role, perspective)
@@ -1384,7 +1393,8 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let mut targets: Vec<(String, String, u32, String, Option<String>, Option<String>)> =
         Vec::new();
     let mut skipped_manual = 0usize;
-    for seg in &template.segments {
+    // §10.2：文案顺序与成片顺序一致（章节→shot_no→数组序）
+    for seg in ordered_segments(&template) {
         if !only_seg.is_empty() && seg.key != only_seg {
             continue;
         }
@@ -1437,7 +1447,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let segments_json = serde_json::to_string(
         &targets
             .iter()
-            .map(|(_seg_key, ck, budget, label, role, perspective)| {
+            .map(|(seg_key, ck, budget, label, role, perspective)| {
                 // 注意：这里给 LLM 的 key 必须是文案字段 key（ck），因为返回结果按 ck 回填 copy_values；
                 // 之前传段 key 导致「LLM 正常返回但全部查空」的静默失败（2026-12-27 修复）
                 let mut item =
@@ -1448,6 +1458,34 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
                 if let Some(p) = perspective {
                     item["perspective"] = serde_json::json!(p);
                 }
+                // §10.4 M5-a：章节上下文（仅章节化模板）——chapter 叙事目标、chapter_end 章末留钩子、
+                // order 生成顺序（shot_no 优先，退化为模板段序）
+                if has_chapters {
+                    if let Some(seg) = template.segments.iter().find(|sg| sg.key == *seg_key) {
+                        if let Some(ch) = seg
+                            .chapter_key
+                            .as_deref()
+                            .and_then(|c_key| {
+                                template.chapters.iter().find(|c| c.key == c_key)
+                            })
+                        {
+                            item["chapter"] =
+                                serde_json::json!(format!("{}——{}", ch.title, ch.goal));
+                        }
+                        if is_chapter_end(&template, seg_key) {
+                            item["chapter_end"] = serde_json::json!(true);
+                        }
+                        let order = seg.shot_no.unwrap_or_else(|| {
+                            template
+                                .segments
+                                .iter()
+                                .position(|sg| sg.key == *seg_key)
+                                .map(|i| (i + 1) as u32)
+                                .unwrap_or(0)
+                        });
+                        item["order"] = serde_json::json!(order);
+                    }
+                }
                 item
             })
             .collect::<Vec<_>>(),
@@ -1455,24 +1493,82 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     .unwrap_or_else(|_| "[]".to_string());
 
     // 整单一次生成；解析失败重试 1 次，再失败按段降级（§5.5），仍失败保留现状不阻塞分镜台
-    // 单段重写时携带其他段落当前台词作为联动上下文（整单生成传空，LLM 本来就看得到全部段）
+    // 单段重写时携带联动上下文（整单生成传空，LLM 本来就看得到全部段）：
+    // §10.4 M5-a——章节化模板带「本章 goal + 前后各一镜当前台词」（重写后要能接上邻句）；
+    // 旧模板保持原行为：其他全部段落当前台词
     let context_note = if !only_seg.is_empty() {
-        template
-            .segments
-            .iter()
-            .filter(|sg| sg.key != only_seg)
-            .flat_map(|sg| {
-                sg.copy_fields.iter().filter_map(|cf| {
-                    let text = project
-                        .copy_values
-                        .get(&cf.key)
-                        .map(|v| v.trim())
-                        .filter(|v| !v.is_empty())?;
-                    Some(format!("- {}（{}）：{}", sg.title, cf.label, text))
+        if has_chapters {
+            let mut lines: Vec<String> = Vec::new();
+            if let Some((i, cur_seg)) = template
+                .segments
+                .iter()
+                .enumerate()
+                .find(|(_, sg)| sg.key == only_seg)
+            {
+                if let Some(ch) = cur_seg.chapter_key.as_deref().and_then(|c_key| {
+                    template.chapters.iter().find(|c| c.key == c_key)
+                }) {
+                    lines.push(format!("本章目标：{}——{}", ch.title, ch.goal));
+                }
+                // 下一镜功能显式告知：禁止本段提前替下一段把内容说完（如④提前说价格）
+                if let Some(next) = ordered_segments(&template)
+                    .iter()
+                    .position(|sg| sg.key == only_seg)
+                    .and_then(|i| ordered_segments(&template).get(i + 1).copied())
+                {
+                    let next_label = next
+                        .copy_fields
+                        .first()
+                        .map(|cf| cf.label.clone())
+                        .unwrap_or_default();
+                    if !next_label.is_empty() {
+                        lines.push(format!(
+                            "下一镜是「{}」，功能是「{}」：本段严禁提前讲它的内容，也不要出现「后面说/接下来讲」式预告",
+                            next.title, next_label
+                        ));
+                    }
+                }
+                for (tag, j) in [
+                    ("上一镜", i.checked_sub(1)),
+                    ("下一镜", Some(i + 1).filter(|j| *j < template.segments.len())),
+                ] {
+                    if let Some(j) = j {
+                        let sg = &template.segments[j];
+                        for cf in &sg.copy_fields {
+                            if let Some(text) = project
+                                .copy_values
+                                .get(&cf.key)
+                                .map(|v| v.trim())
+                                .filter(|v| !v.is_empty())
+                            {
+                                lines.push(format!(
+                                    "- {}「{}」（{}）：{}",
+                                    tag, sg.title, cf.label, text
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            lines.join("\n")
+        } else {
+            template
+                .segments
+                .iter()
+                .filter(|sg| sg.key != only_seg)
+                .flat_map(|sg| {
+                    sg.copy_fields.iter().filter_map(|cf| {
+                        let text = project
+                            .copy_values
+                            .get(&cf.key)
+                            .map(|v| v.trim())
+                            .filter(|v| !v.is_empty())?;
+                        Some(format!("- {}（{}）：{}", sg.title, cf.label, text))
+                    })
                 })
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
     } else {
         String::new()
     };
@@ -1482,14 +1578,24 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         &facts_json,
         &segments_json,
         &context_note,
+        has_chapters,
+        &narration_note,
         &conf,
     )
     .await
     {
         Some(m) => m,
         None => {
-            match try_generate_copies(provider, &facts_json, &segments_json, &context_note, &conf)
-                .await
+            match try_generate_copies(
+                provider,
+                &facts_json,
+                &segments_json,
+                &context_note,
+                has_chapters,
+                &narration_note,
+                &conf,
+            )
+            .await
             {
                 Some(m) => m,
                 None => {
@@ -1515,6 +1621,8 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
                             &facts_json,
                             &seg_json,
                             &context_note,
+                            has_chapters,
+                            &narration_note,
                             &conf,
                         )
                         .await
@@ -1558,6 +1666,38 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         project.copy_values.insert(ck.clone(), text);
         project.copy_meta.insert(ck.clone(), "ai_draft".to_string());
         filled += 1;
+    }
+
+    // §10.4 章节级预算校验（整单生成时）：章内各句实际字数之和 ≤ 章节目标时长×4.5。
+    // 超预算仅告警不阻塞（§10.7 风险 4：回退分镜台标红人工改；LLM 侧已约束「先压承接词，不砍事实信息」）
+    if has_chapters && filled > 0 && only_seg.is_empty() {
+        let budgets = chapter_copy_budgets(&template);
+        let mut used: BTreeMap<String, usize> = BTreeMap::new();
+        for seg in &template.segments {
+            if let Some(ck) = seg.chapter_key.as_deref() {
+                for cf in &seg.copy_fields {
+                    if let Some(v) = project.copy_values.get(&cf.key) {
+                        *used.entry(ck.to_string()).or_default() += count_copy_chars(v);
+                    }
+                }
+            }
+        }
+        for (ck, n) in &used {
+            if let Some(b) = budgets.get(ck) {
+                if *n > *b as usize {
+                    let title = template
+                        .chapters
+                        .iter()
+                        .find(|c| c.key == *ck)
+                        .map(|c| c.title.as_str())
+                        .unwrap_or(ck);
+                    warnings.push(format!(
+                        "章节「{}」共 {} 字，超出章节预算 {} 字（超预算先压承接词，不砍事实信息；也可分镜台手改）",
+                        title, n, b
+                    ));
+                }
+            }
+        }
     }
 
     // 敏感词检查（命中仅提示不阻塞；禁止编造由提示词约束兜底）
@@ -1648,7 +1788,20 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
     let mut blockers: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
 
-    for seg in &template.segments {
+    // §10.2：分镜台顺序与文案/渲染共用 ordered_segments（章节→shot_no→数组序）
+    let ordered = ordered_segments(&template);
+    let mut chapter_chars: BTreeMap<String, usize> = BTreeMap::new();
+    for seg in &ordered {
+        if let Some(ck) = seg.chapter_key.as_deref() {
+            let chars: usize = seg
+                .copy_fields
+                .iter()
+                .map(|cf| {
+                    count_copy_chars(project.copy_values.get(&cf.key).map(String::as_str).unwrap_or(""))
+                })
+                .sum();
+            *chapter_chars.entry(ck.to_string()).or_default() += chars;
+        }
         // 文案（AI 段台词来源；实拍段旁白走剪映，M3 消费）
         let mut copies_json: Vec<Value> = Vec::new();
         for cf in &seg.copy_fields {
@@ -1796,6 +1949,16 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
                 .and_then(|r| r.ai_video_path.clone())
                 .map(|p| storage_file_url(&p))),
             "final_duration_secs": jv(&record.and_then(|r| r.final_duration_secs)),
+            "chapter_key": jv(&seg.chapter_key),
+            "chapter_title": jv(&seg.chapter_key.as_deref().and_then(|ck| {
+                template.chapters.iter().find(|c| c.key == ck).map(|c| c.title.clone())
+            })),
+            "shot_no": jv(&seg.shot_no),
+            "continuity_in": jv(&seg.continuity_in),
+            "continuity_out": jv(&seg.continuity_out),
+            "transition_logic": jv(&seg.transition_logic),
+            "shot_transition": jv(&seg.shot_transition),
+            "camera_motion": jv(&seg.camera_motion),
         }));
     }
 
@@ -1807,6 +1970,55 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             0,
             "素材未齐：可继续采集，分镜台 AI 段生成会被拒绝".to_string(),
         );
+    }
+
+    // §10.4/§10.5：章节信息与章节字数预算（超预算只标红提醒，不硬拦）
+    let chapter_budgets = soma_core::workorder::chapter_copy_budgets(&template);
+    let mut chapter_views: Vec<Value> = Vec::new();
+    for ch in &template.chapters {
+        let keys: Vec<String> = ordered
+            .iter()
+            .filter(|s| s.chapter_key.as_deref() == Some(ch.key.as_str()))
+            .map(|s| s.key.clone())
+            .collect();
+        let secs: f64 = ordered
+            .iter()
+            .filter(|s| s.chapter_key.as_deref() == Some(ch.key.as_str()))
+            .map(|s| s.target_duration_secs)
+            .sum();
+        let budget = chapter_budgets.get(&ch.key).copied().unwrap_or(0) as usize;
+        let chars = chapter_chars.get(&ch.key).copied().unwrap_or(0);
+        if budget > 0 && chars > budget {
+            warnings.push(format!(
+                "章节「{}」文案共 {} 字，超出本章预算 {} 字（本章 {} 秒），建议压缩承接词或修饰语",
+                ch.title, chars, budget, secs
+            ));
+        }
+        chapter_views.push(value!({
+            "key": ch.key.clone(),
+            "title": ch.title.clone(),
+            "goal": ch.goal.clone(),
+            "narration_goal": ch.narration_goal.clone(),
+            "duration_secs": secs,
+            "char_budget": budget,
+            "chars": chars,
+            "segment_keys": keys,
+        }));
+    }
+    // 相邻镜缺衔接说明（有章节才提醒；不阻塞）
+    if !template.chapters.is_empty() {
+        for pair in ordered.windows(2) {
+            let (prev, cur) = (pair[0], pair[1]);
+            if prev.chapter_key == cur.chapter_key
+                && prev.continuity_out.as_deref().map(|s| s.trim()).unwrap_or("").is_empty()
+                && cur.continuity_in.as_deref().map(|s| s.trim()).unwrap_or("").is_empty()
+            {
+                warnings.push(format!(
+                    "段「{}」与「{}」缺衔接说明（continuity_out/continuity_in），成片可能出现空间跳变",
+                    prev.title, cur.title
+                ));
+            }
+        }
     }
 
     // 成本汇总 + 发布记录：挂到分镜台返回，前端工作单详情页可直接展示（v5.5）
@@ -1849,6 +2061,9 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         "storyboard": {
             "aspect_ratio": project.effective_aspect_ratio().to_string(),
             "video_quality": project.effective_video_quality().to_string(),
+            "chapters": chapter_views,
+            "visual_style": jv(&template.visual_style),
+            "narration_flow": jv(&template.narration_flow),
             "segments": segment_views,
             "blockers": blockers,
             "warnings": warnings,
@@ -1971,16 +2186,215 @@ async fn segment_generate(param: &RequestParameter) -> Result<Value> {
 
 // ===== M3：成片渲染与验收 =====
 
-/// 开始合成前的就绪检查
+/// 超预算文案自动对齐（2026-12-31）
+///
+/// 触发条件：文案**非人工手写**（meta != manual）且超过硬闸门（预算×1.15，向下取整）。
+/// 场景：模板升级到 v3 后预算收紧、复制/切换旧台词库、旧版 LLM 输出偏长——运营不应被迫逐句手改。
+/// 处理：按当前模板（章节目标 + 整片叙述要求 + 相邻句）重生成这几条，成功即落库并标 ai_draft；
+/// LLM 失败/仍不合规只回提示，不抛错，预检继续按原规则拦截。
+async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String>) {
+    let mut notes: Vec<String> = Vec::new();
+    let project = match ad_store::with_ad_store(|s| s.get_project(project_id)) {
+        Ok(Some(p)) => p,
+        _ => return (Vec::new(), notes),
+    };
+    if project.status == STATUS_ACCEPTED {
+        return (Vec::new(), notes);
+    }
+    let template = match ad_store::effective_template(&project) {
+        Ok(t) => t,
+        Err(e) => {
+            notes.push(format!("自动对齐文案失败：{}", e));
+            return (Vec::new(), notes);
+        }
+    };
+    let conf = crate::config::Config::get();
+    let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
+    let has_chapters = !template.chapters.is_empty();
+
+    struct FixTarget {
+        key: String,
+        seg_key: String,
+        budget: u32,
+        label: String,
+        role: Option<String>,
+        perspective: Option<String>,
+    }
+    let mut targets: Vec<FixTarget> = Vec::new();
+    for seg in ordered_segments(&template) {
+        for cf in &seg.copy_fields {
+            let text = project
+                .copy_values
+                .get(&cf.key)
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default();
+            if text.is_empty() {
+                continue;
+            }
+            if project
+                .copy_meta
+                .get(&cf.key)
+                .map(|m| m == "manual")
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let budget = cf
+                .char_budget
+                .unwrap_or_else(|| (seg.target_duration_secs * 4.5) as u32);
+            let hard_limit =
+                (budget as f64 * adrender::COPY_HARD_LIMIT).floor() as usize;
+            if count_copy_chars(&text) > hard_limit {
+                targets.push(FixTarget {
+                    key: cf.key.clone(),
+                    seg_key: seg.key.clone(),
+                    budget,
+                    label: cf.label.clone(),
+                    role: cf.role.clone(),
+                    perspective: seg.narrative_perspective.clone(),
+                });
+            }
+        }
+    }
+    if targets.is_empty() {
+        return (Vec::new(), notes);
+    }
+
+    let target_keys: std::collections::BTreeSet<&str> =
+        targets.iter().map(|t| t.key.as_str()).collect();
+    let facts_json =
+        serde_json::to_string(&project.fact_values).unwrap_or_else(|_| "{}".to_string());
+    let segments_json = serde_json::to_string(
+        &targets
+            .iter()
+            .map(|t| {
+                let mut item = serde_json::json!({
+                    "key": t.key,
+                    "label": t.label,
+                    "char_budget": t.budget,
+                });
+                if let Some(r) = &t.role {
+                    item["role"] = serde_json::json!(r);
+                }
+                if let Some(p) = &t.perspective {
+                    item["perspective"] = serde_json::json!(p);
+                }
+                if has_chapters {
+                    if let Some(seg) = template.segments.iter().find(|sg| sg.key == t.seg_key) {
+                        if let Some(ch) = seg.chapter_key.as_deref().and_then(|ck| {
+                            template.chapters.iter().find(|c| c.key == ck)
+                        }) {
+                            item["chapter"] =
+                                serde_json::json!(format!("{}——{}", ch.title, ch.goal));
+                        }
+                        if is_chapter_end(&template, &t.seg_key) {
+                            item["chapter_end"] = serde_json::json!(true);
+                        }
+                        let order = seg.shot_no.unwrap_or(1);
+                        item["order"] = serde_json::json!(order);
+                    }
+                }
+                item
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap_or_else(|_| "[]".to_string());
+
+    // 相邻句上下文：只带非目标句，避免把「要改的长句」再喂回去
+    let context_note = ordered_segments(&template)
+        .iter()
+        .flat_map(|sg| {
+            sg.copy_fields.iter().filter_map(|cf| {
+                if target_keys.contains(cf.key.as_str()) {
+                    return None;
+                }
+                let text = project
+                    .copy_values
+                    .get(&cf.key)
+                    .map(|v| v.trim())
+                    .filter(|v| !v.is_empty())?;
+                Some(format!("- {}（{}）：{}", sg.title, cf.label, text))
+            })
+        })
+        .collect::<Vec<_>>()
+        .join("
+");
+    let narration = template.narration_flow.clone().unwrap_or_default();
+
+    let mut map = match try_generate_copies(
+        provider,
+        &facts_json,
+        &segments_json,
+        &context_note,
+        has_chapters,
+        &narration,
+        &conf,
+    )
+    .await
+    {
+        Some(m) => m,
+        None => {
+            notes.push(
+                "超预算文案自动重生成失败（LLM 未返回），请手动精简或点「AI 生成台词」".to_string(),
+            );
+            return (Vec::new(), notes);
+        }
+    };
+
+    let mut fixed: Vec<String> = Vec::new();
+    let mut p = project.clone();
+    for t in &targets {
+        let text = match map.remove(&t.key) {
+            Some(t) if !t.trim().is_empty() => t.trim().to_string(),
+            _ => continue,
+        };
+        if find_compliance_violation(&text).is_some() {
+            notes.push(format!("「{}」自动重生成命中禁用词，已跳过", t.label));
+            continue;
+        }
+        p.copy_values.insert(t.key.clone(), text);
+        p.copy_meta.insert(t.key.clone(), "ai_draft".to_string());
+        fixed.push(t.key.clone());
+    }
+    if fixed.is_empty() {
+        notes.push("超预算文案自动重生成未产出可用文案，请手动精简".to_string());
+        return (fixed, notes);
+    }
+    if let Err(e) = ad_store::with_ad_store(|s| s.update_project(&p)) {
+        notes.push(format!("自动重生成文案保存失败：{}", e));
+        return (Vec::new(), notes);
+    }
+    notes.push(format!(
+        "已按当前模板自动重生成 {} 条超预算文案（{}），无需手动精简",
+        fixed.len(),
+        fixed.join("、")
+    ));
+    (fixed, notes)
+}
+
+/// 开始合成前的就绪检查（先自动对齐非手写的超预算文案，再判定 blockers）
 async fn render_precheck(param: &RequestParameter) -> Result<Value> {
     let project_id = param.value.get_def_string("project_id", "");
-    let precheck = adrender::precheck(&project_id).map_err(|e| error!("{}", e))?;
+    let (fixed, notes) = auto_fix_over_budget_copy(&project_id).await;
+    let mut precheck = adrender::precheck(&project_id).map_err(|e| error!("{}", e))?;
+    for n in notes {
+        precheck.warnings.push(n);
+    }
+    if !fixed.is_empty() {
+        log::info!(
+            "工作单 {} 预检自动重生成超预算文案：{}",
+            project_id,
+            fixed.join("、")
+        );
+    }
     Ok(jv(&precheck))
 }
 
 /// 开始合成（后台渲染，立即返回批次记录）
 async fn render_start(param: &RequestParameter) -> Result<Value> {
     let project_id = param.value.get_def_string("project_id", "");
+    // 直接调用开始合成（未走预检）时也先对齐非手写超预算文案
+    let _ = auto_fix_over_budget_copy(&project_id).await;
     let render = adrender::start_render(&project_id).map_err(|e| error!("{}", e))?;
     Ok(value!({
         "render": jv(&render),
