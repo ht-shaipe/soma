@@ -43,6 +43,18 @@ const router = createRouter({
       meta: { titleKey: 'nav.adWork', subtitleKey: 'adStoryboard.subtitle' },
     },
     {
+      path: '/adwork/templates',
+      name: 'adwork-templates',
+      component: () => import('@/views/AdTemplateView.vue'),
+      meta: { titleKey: 'nav.templates', subtitleKey: 'adWork.templatesSubtitle' },
+    },
+    {
+      path: '/adwork/config',
+      name: 'adwork-config',
+      component: () => import('@/views/AdConfigView.vue'),
+      meta: { titleKey: 'nav.configCenter', subtitleKey: 'adWork.configSubtitle' },
+    },
+    {
       path: '/adwork/:id',
       name: 'adwork-collect',
       component: () => import('@/views/AdCollectView.vue'),

@@ -13,7 +13,9 @@
     "groupCreate": "Create",
     "groupManage": "Manage",
     "videoMix": "Video Mix",
-    "adWork": "Ad Factory"
+    "adWork": "Ad Factory",
+    "templates": "Templates",
+    "configCenter": "Config Center"
   },
   "script": {
     "title": "Script Settings",
@@ -749,6 +751,8 @@
   "adWork": {
     "subtitle": "Collect assets by script structure, auto-compose product ads",
     "collectSubtitle": "Upload photos/videos by slot and fill in facts",
+    "templatesSubtitle": "Manage script templates and industry packs (built-in/custom, versions, compliance, prompts)",
+    "configSubtitle": "Manage fact fields, compliance rules, prompt templates, dictionaries, styles, settings and audit logs",
     "sampleWatch": "Watch sample",
     "copyAction": "Duplicate",
     "copyConfirm": "Duplicate as a new work order? Photo materials (talent/scene) carry over; product assets and copy drafts do not; facts are pre-filled for editing.",

@@ -50,6 +50,33 @@ export interface ScriptTemplate {
   /** 行业标识（美肤/餐饮/健身…），用于开单时按行业筛选模板；旧数据默认"美肤" */
   industry?: string
   segments: TemplateSegment[]
+  /** 后台治理元数据：builtin（内置）| custom（自定义） */
+  origin?: string
+  /** 内置模板是否被用户编辑过（编辑后代码播种不再覆盖） */
+  edited?: boolean
+  chapters?: Record<string, unknown>[]
+  visual_style?: Record<string, unknown> | null
+  narration_flow?: string | null
+}
+
+export interface PackCompliance {
+  blocked: string[]
+  evidence_required: string[]
+}
+
+/** 行业包（事实字段 / 合规 / 视觉基线 / 提示词片段） */
+export interface IndustryPack {
+  id: string
+  industry: string
+  name: string
+  version: string
+  status: string
+  fact_schema: FactField[]
+  compliance: PackCompliance
+  visual_style?: Record<string, unknown> | null
+  prompt_fragments: string[]
+  origin?: string
+  edited?: boolean
 }
 
 export interface MaterialValidation {
@@ -168,6 +195,165 @@ export function listTemplates() {
   return api
     .post('/adwork/template_list', {})
     .then(extractData<{ list: ScriptTemplate[]; total: number }>)
+}
+
+export function getTemplate(id: string) {
+  return api.post('/adwork/template_get', { id }).then(extractData<ScriptTemplate>)
+}
+
+/** 保存模板（create=true 时要求 id 不存在；payload 透传完整模板字段） */
+export function saveTemplate(payload: Record<string, unknown>, create: boolean) {
+  return api
+    .post('/adwork/template_save', { ...payload, create })
+    .then(extractData<ScriptTemplate>)
+}
+
+export function deleteTemplate(id: string) {
+  return api.post('/adwork/template_delete', { id }).then(extractData<{ ok: boolean }>)
+}
+
+/** 参考视频复刻模板：URL 下载（yt-dlp）或本地路径 */
+export function extractTemplateFromVideo(payload: {
+  url?: string
+  video_path?: string
+  industry?: string
+  name?: string
+  activate?: boolean
+}) {
+  return api
+    .post('/adwork/template_extract_from_video', { ...payload, operator: 'admin' })
+    .then(
+      extractData<{
+        template: ScriptTemplate
+        copy_preset?: CopyPreset | null
+        analysis: string
+        transcript?: string | null
+        duration_secs: number
+        warnings: string[]
+      }>
+    )
+}
+
+/** 参考视频复刻模板：上传本地视频文件（multipart） */
+export function extractTemplateFromVideoUpload(
+  file: File,
+  opts: { industry?: string; name?: string; activate?: boolean }
+) {
+  const formData = new FormData()
+  formData.append('file', file)
+  if (opts.industry) formData.append('industry', opts.industry)
+  if (opts.name) formData.append('name', opts.name)
+  formData.append('activate', opts.activate === false ? 'false' : 'true')
+  return api
+    .post('/adwork/template_extract_upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    })
+    .then(
+      extractData<{
+        template: ScriptTemplate
+        copy_preset?: CopyPreset | null
+        analysis: string
+        transcript?: string | null
+        duration_secs: number
+        warnings: string[]
+      }>
+    )
+}
+
+export function listIndustryPacks() {
+  return api
+    .post('/adwork/industry_pack_list', {})
+    .then(extractData<{ list: IndustryPack[]; total: number }>)
+}
+
+export function getIndustryPack(id: string) {
+  return api.post('/adwork/industry_pack_get', { id }).then(extractData<IndustryPack>)
+}
+
+export function saveIndustryPack(payload: Record<string, unknown>, create: boolean) {
+  return api
+    .post('/adwork/industry_pack_save', { ...payload, create })
+    .then(extractData<IndustryPack>)
+}
+
+export function deleteIndustryPack(id: string) {
+  return api.post('/adwork/industry_pack_delete', { id }).then(extractData<{ ok: boolean }>)
+}
+
+// ===== 配置中心（长期内容配置层：事实字段/合规词/提示词/字典/样式/设置/审计）=====
+
+export type ConfigTableName =
+  | 'fact_fields'
+  | 'compliance_rules'
+  | 'prompt_templates'
+  | 'dictionaries'
+  | 'caption_styles'
+  | 'settings'
+
+export interface ConfigRow {
+  id: string
+  data: Record<string, unknown>
+  origin?: string
+  edited?: boolean
+  updated_at?: string
+}
+
+export function listConfigRows(table: ConfigTableName) {
+  return api
+    .post('/adconfig/config_list', { table })
+    .then(extractData<{ list: ConfigRow[]; total: number }>)
+}
+
+export function saveConfigRow(table: ConfigTableName, id: string, data: Record<string, unknown>) {
+  return api
+    .post('/adconfig/config_save', { table, id, data, operator: 'admin' })
+    .then(extractData<ConfigRow>)
+}
+
+export function deleteConfigRow(table: ConfigTableName, id: string) {
+  return api
+    .post('/adconfig/config_delete', { table, id, operator: 'admin' })
+    .then(extractData<{ ok: boolean }>)
+}
+
+export interface FactAliasRow {
+  alias: string
+  canonical: string
+}
+
+export function listFactAliases() {
+  return api
+    .post('/adconfig/fact_alias_list', {})
+    .then(extractData<{ list: FactAliasRow[]; total: number }>)
+}
+
+export function saveFactAlias(alias: string, canonical: string) {
+  return api
+    .post('/adconfig/fact_alias_save', { alias, canonical, operator: 'admin' })
+    .then(extractData<FactAliasRow>)
+}
+
+export function deleteFactAlias(alias: string) {
+  return api
+    .post('/adconfig/fact_alias_delete', { alias, operator: 'admin' })
+    .then(extractData<{ ok: boolean }>)
+}
+
+export interface AuditLogRow {
+  id: string
+  actor: string
+  action: string
+  target_type: string
+  target_id: string
+  before?: string | null
+  after?: string | null
+  created_at: string
+}
+
+export function listAuditLogs(targetType?: string, limit = 100) {
+  return api
+    .post('/adconfig/audit_log_list', { target_type: targetType ?? '', limit })
+    .then(extractData<{ list: AuditLogRow[]; total: number }>)
 }
 
 export function createProject(templateId: string, name: string, copyFromProjectId?: string) {

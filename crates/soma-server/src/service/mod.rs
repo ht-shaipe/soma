@@ -29,4 +29,6 @@ pub mod segment_dh_video;
 /// 跨平台发布服务 - Upload-Post API
 pub mod upload;
 
+/// 参考视频复刻模板（视频分析 + LLM 拆解模板/台词）
+pub mod template_extract;
 pub mod video_mix;

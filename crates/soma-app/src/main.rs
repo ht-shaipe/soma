@@ -269,6 +269,7 @@ async fn dispatch(module: &str, param: &RequestParameter) -> tube::Result<tube::
     match module.to_lowercase().as_str() {
         "videos" => soma_server::handler::video::distribute(param).await,
         "adwork" => soma_server::handler::adwork::distribute(param).await,
+        "adconfig" => soma_server::handler::adconfig::distribute(param).await,
         "tasks" => soma_server::handler::video::distribute_tasks(param).await,
         "digital_human" => soma_server::handler::digital_human::distribute(param).await,
         "dh_tasks" => soma_server::handler::digital_human::distribute_tasks(param).await,

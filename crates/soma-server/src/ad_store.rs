@@ -42,6 +42,9 @@ pub fn init_ad_store(db_path: &str) {
             if let Err(e) = store.seed_builtin_copy_presets() {
                 log::error!("内置台词库播种失败: {}", e);
             }
+            if let Err(e) = store.seed_config_center() {
+                log::error!("配置中心内置数据播种失败: {}", e);
+            }
             log::info!("广告工作单存储已初始化: {}", db_path);
             *lock_store() = Some(store);
         }
@@ -52,6 +55,111 @@ pub fn init_ad_store(db_path: &str) {
 fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339()
 }
+
+/// 表结构轻量迁移：列不存在时才 ALTER（SQLite 不支持 ADD COLUMN IF NOT EXISTS）
+fn ensure_column(
+    conn: &rusqlite::Connection,
+    table: &str,
+    column: &str,
+    ddl: &str,
+) -> Result<(), String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({})", table))
+        .map_err(|e| format!("读取表结构失败 {}: {}", table, e))?;
+    let exists = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .any(|name| name == column);
+    if exists {
+        return Ok(());
+    }
+    conn.execute(
+        &format!("ALTER TABLE {} ADD COLUMN {} {}", table, column, ddl),
+        [],
+    )
+    .map_err(|e| format!("迁移 {}.{} 失败: {}", table, column, e))?;
+    Ok(())
+}
+
+/// 模板/行业包的治理元数据：内置（builtin）| 自定义（custom），以及是否被用户编辑过
+pub const ORIGIN_BUILTIN: &str = "builtin";
+pub const ORIGIN_CUSTOM: &str = "custom";
+
+#[derive(Clone, Debug)]
+pub struct ManagedMeta {
+    pub origin: String,
+    pub edited: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManagedTemplate {
+    pub template: ScriptTemplate,
+    pub meta: ManagedMeta,
+}
+
+#[derive(Clone, Debug)]
+pub struct ManagedPack {
+    pub pack: IndustryPack,
+    pub meta: ManagedMeta,
+}
+
+/// 配置中心可管理的通用 JSON 表（长期内容配置层）：表名白名单，防止动态 SQL 注入
+#[derive(Copy, Clone, Debug)]
+pub enum ConfigTable {
+    FactFields,
+    ComplianceRules,
+    PromptTemplates,
+    Dictionaries,
+    CaptionStyles,
+    Settings,
+}
+
+impl ConfigTable {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::FactFields => "ad_fact_fields",
+            Self::ComplianceRules => "ad_compliance_rules",
+            Self::PromptTemplates => "ad_prompt_templates",
+            Self::Dictionaries => "ad_dictionaries",
+            Self::CaptionStyles => "ad_caption_styles",
+            Self::Settings => "ad_settings",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "fact_fields" | "ad_fact_fields" => Some(Self::FactFields),
+            "compliance_rules" | "ad_compliance_rules" => Some(Self::ComplianceRules),
+            "prompt_templates" | "ad_prompt_templates" => Some(Self::PromptTemplates),
+            "dictionaries" | "ad_dictionaries" => Some(Self::Dictionaries),
+            "caption_styles" | "ad_caption_styles" => Some(Self::CaptionStyles),
+            "settings" | "ad_settings" => Some(Self::Settings),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ConfigRow {
+    pub id: String,
+    pub data: serde_json::Value,
+    pub origin: String,
+    pub edited: bool,
+    pub updated_at: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct AuditLog {
+    pub id: String,
+    pub actor: String,
+    pub action: String,
+    pub target_type: String,
+    pub target_id: String,
+    pub before: Option<String>,
+    pub after: Option<String>,
+    pub created_at: String,
+} 
 
 impl AdStore {
     fn new(db_path: &str) -> Result<Self, String> {
@@ -148,9 +256,71 @@ impl AdStore {
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_ad_copy_presets_template ON ad_copy_presets(template_id);",
+            CREATE INDEX IF NOT EXISTS idx_ad_copy_presets_template ON ad_copy_presets(template_id);
+            CREATE TABLE IF NOT EXISTS ad_fact_fields (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_fact_aliases (
+                alias TEXT PRIMARY KEY,
+                canonical TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS ad_compliance_rules (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_prompt_templates (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_dictionaries (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_caption_styles (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_settings (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                origin TEXT NOT NULL DEFAULT 'builtin',
+                edited INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS ad_audit_logs (
+                id TEXT PRIMARY KEY,
+                actor TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                before TEXT,
+                after TEXT,
+                created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_ad_audit_logs_created ON ad_audit_logs(created_at);",
         )
         .map_err(|e| format!("SQLite 建表失败: {}", e))?;
+        ensure_column(&conn, "ad_templates", "origin", "TEXT NOT NULL DEFAULT 'builtin'")?;
+        ensure_column(&conn, "ad_templates", "edited", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_column(&conn, "ad_industry_packs", "origin", "TEXT NOT NULL DEFAULT 'builtin'")?;
+        ensure_column(&conn, "ad_industry_packs", "edited", "INTEGER NOT NULL DEFAULT 0")?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -169,7 +339,8 @@ impl AdStore {
         // T1 v1.4.0（2026-12-31 模板集审计）：定位改为「到店体验（实拍体验版）」；加 care_focus 事实字段，
         //   默认台词去面膜硬编码；视频槽 min_duration 对齐渲染口径（ceil(target×0.85)）
         // T1 v1.5.0（2026-12-31 字段口径清理）：pain_scene → pain_point（与 T7 统一）；删未被引用的 promo
-        self.seed_template(&t1, Some(&["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"]))?;
+        // T1 v1.8.0（2026-12-31 模板集评审整改）：③承接去「敷膜」残留；四段补 narrative_perspective
+        self.seed_template(&t1, Some(&["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0", "1.7.0"]))?;
         // T7 v1.4.12（2026-12-29）：全段一致性审计修复——②背景服从[@图1]（去硬编码白台面/瓶群）；
         // ②③④统一主角第一人称自述；③花字去号召化、④补 {cta_type} 花字（号召唯一归属）
         // T7 v1.4.13（2026-12-29）：台词库评审整改——①叙事视角去因果化改体验式表述
@@ -185,7 +356,7 @@ impl AdStore {
             Some(&[
                 "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4",
                 "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12", "1.4.13",
-                "1.4.14", "1.4.15", "1.5.0", "1.6.0", "1.7.0",
+                "1.4.14", "1.4.15", "1.5.0", "1.6.0", "1.7.0", "1.8.0",
             ]),
         )?;
         // 2026-12-29 内容类型扩展第一批：T8 美肤探店 / T9 产品介绍（首启插入，不改用户版本）
@@ -231,21 +402,30 @@ impl AdStore {
         // T9 v1.1.0（2026-12-31 分镜编排层）：全片视觉基线 / 三章四镜 / continuity 契约链 / shot_no
         // T9 v1.2.0（2026-12-31 镜头逻辑审计）：①瘦身至 290 字（原 468 触发 560 截断）；补 transition_logic
         // T9 v1.3.0（2026-12-31 模板集审计）：定位改为「纯 AI 产品种草（无需实拍）」；视频槽 min 对齐渲染口径
-        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.3.0", "3.0.0", "3.0.1", "3.1.0"]))?;
-        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]))?;
+        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.3.0", "3.0.0", "3.0.1", "3.1.0", "3.2.0"]))?;
+        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0"]))?;
         // 2026-12-31 P1.5：餐饮行业模板（复用四个叙事角色，行业包 restaurant）
-        for t in [
-            soma_core::workorder::rest_exp_ad_seed(),
-            soma_core::workorder::rest_visit_traffic_seed(),
-            soma_core::workorder::rest_space_tour_seed(),
-            // 2026-12-31 R8D：双菜品变体（一菜一句），新 id 不覆写 R8
-            soma_core::workorder::rest_space_tour_duo_seed(),
-            // 2026-12-31 R10：蒙太奇多菜快切（复刻 kuku 川菜类参考片），新 id
-            soma_core::workorder::rest_dish_montage_seed(),
-            soma_core::workorder::rest_info_explain_seed(),
-        ] {
-            self.seed_template(&t, None)?;
-        }
+        // 2026-12-31 模板集评审整改：R1/R7/R9/R10 升 1.1.0，补升级链（未改动内置旧版随代码升级）
+        self.seed_template(
+            &soma_core::workorder::rest_exp_ad_seed(),
+            Some(&["1.0.0"]),
+        )?;
+        self.seed_template(
+            &soma_core::workorder::rest_visit_traffic_seed(),
+            Some(&["1.0.0"]),
+        )?;
+        self.seed_template(&soma_core::workorder::rest_space_tour_seed(), None)?;
+        // 2026-12-31 R8D：双菜品变体（一菜一句），新 id 不覆写 R8
+        self.seed_template(&soma_core::workorder::rest_space_tour_duo_seed(), None)?;
+        // 2026-12-31 R10：蒙太奇多菜快切（复刻 kuku 川菜类参考片），新 id
+        self.seed_template(
+            &soma_core::workorder::rest_dish_montage_seed(),
+            Some(&["1.0.0"]),
+        )?;
+        self.seed_template(
+            &soma_core::workorder::rest_info_explain_seed(),
+            Some(&["1.0.0"]),
+        )?;
         Ok(())
     }
 
@@ -256,11 +436,17 @@ impl AdStore {
         upgrade_from: Option<&[&str]>,
     ) -> Result<(), String> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
-        let existing: Option<String> = conn
+        let existing: Option<(String, String, bool)> = conn
             .query_row(
-                "SELECT data FROM ad_templates WHERE id = ?1",
+                "SELECT data, origin, edited FROM ad_templates WHERE id = ?1",
                 rusqlite::params![t.id],
-                |row| row.get::<_, String>(0),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                },
             )
             .map(Some)
             .or_else(|e| match e {
@@ -271,13 +457,18 @@ impl AdStore {
             None => {
                 let data = serde_json::to_string(t).map_err(|e| e.to_string())?;
                 conn.execute(
-                    "INSERT INTO ad_templates (id, data, updated_at) VALUES (?1, ?2, ?3)",
-                    rusqlite::params![t.id, data, now_iso()],
+                    "INSERT INTO ad_templates (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 0)",
+                    rusqlite::params![t.id, data, now_iso(), ORIGIN_BUILTIN],
                 )
                 .map_err(|e| e.to_string())?;
                 log::info!("内置模板 {} 已播种", t.id);
             }
-            Some(data) => {
+            Some((data, origin, edited)) => {
+                // 用户改过的内置模板、自定义模板一律不被代码播种覆盖
+                if edited || origin != ORIGIN_BUILTIN {
+                    log::debug!("模板 {} 已被用户编辑/自定义，跳过内置播种", t.id);
+                    return Ok(());
+                }
                 let version = serde_json::from_str::<serde_json::Value>(&data)
                     .ok()
                     .and_then(|v| {
@@ -306,14 +497,58 @@ impl AdStore {
         Ok(())
     }
 
-    /// 播种内置行业包（P1.5）：按 id 插入；已存在但版本不同则覆盖
-    /// （2026-12-31 放开：包是纯元数据，不影响已有工作单生成，版本升级随重启生效）
+    /// 播种内置行业包（P1.5）：按 id 插入；未编辑的内置包版本不同则升级；用户改过/自定义包不覆盖
     fn seed_builtin_industry_packs(&self) -> Result<(), String> {
         for p in soma_core::workorder::builtin_industry_packs_seed() {
             let data = serde_json::to_string(&p).map_err(|e| e.to_string())?;
-            match self.get_industry_pack(&p.id)? {
-                Some(existing) if existing.version == p.version => continue,
-                Some(_) => {
+            let existing = self.with_conn(|conn| {
+                let row: Option<(String, String, bool)> = conn
+                    .query_row(
+                        "SELECT data, origin, edited FROM ad_industry_packs WHERE id = ?1",
+                        rusqlite::params![p.id],
+                        |row| {
+                            Ok((
+                                row.get::<_, String>(0)?,
+                                row.get::<_, String>(1)?,
+                                row.get::<_, i64>(2)? != 0,
+                            ))
+                        },
+                    )
+                    .map(Some)
+                    .or_else(|e| match e {
+                        rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                        other => Err(other.to_string()),
+                    })?;
+                Ok(row)
+            })?;
+            match existing {
+                None => {
+                    self.with_conn(|conn| {
+                        conn.execute(
+                            "INSERT INTO ad_industry_packs (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 0)",
+                            rusqlite::params![p.id, data, now_iso(), ORIGIN_BUILTIN],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok(())
+                    })?;
+                    log::info!("内置行业包已播种: {} {}（{}）", p.id, p.version, p.industry);
+                }
+                Some((old_data, origin, edited)) => {
+                    if edited || origin != ORIGIN_BUILTIN {
+                        log::debug!("行业包 {} 已被用户编辑/自定义，跳过内置播种", p.id);
+                        continue;
+                    }
+                    let old_version = serde_json::from_str::<serde_json::Value>(&old_data)
+                        .ok()
+                        .and_then(|v| {
+                            v.get("version")
+                                .and_then(|x| x.as_str())
+                                .map(|s| s.to_string())
+                        })
+                        .unwrap_or_default();
+                    if old_version == p.version {
+                        continue;
+                    }
                     self.with_conn(|conn| {
                         conn.execute(
                             "UPDATE ad_industry_packs SET data = ?2, updated_at = ?3 WHERE id = ?1",
@@ -323,17 +558,6 @@ impl AdStore {
                         Ok(())
                     })?;
                     log::info!("内置行业包已升级: {} {}（{}）", p.id, p.version, p.industry);
-                }
-                None => {
-                    self.with_conn(|conn| {
-                        conn.execute(
-                            "INSERT INTO ad_industry_packs (id, data, updated_at) VALUES (?1, ?2, ?3)",
-                            rusqlite::params![p.id, data, now_iso()],
-                        )
-                        .map_err(|e| e.to_string())?;
-                        Ok(())
-                    })?;
-                    log::info!("内置行业包已播种: {} {}（{}）", p.id, p.version, p.industry);
                 }
             }
         }
@@ -711,22 +935,270 @@ impl AdStore {
     }
 
     pub fn get_template(&self, id: &str) -> Result<Option<ScriptTemplate>, String> {
+        Ok(self.get_template_with_meta(id)?.map(|m| m.template))
+    }
+
+    pub fn get_template_with_meta(&self, id: &str) -> Result<Option<ManagedTemplate>, String> {
         // 旧 id → 新 id 别名映射（向后兼容已有项目）
         // 重命名后旧项目 template_id 仍指向旧 id，这里自动转成新 id 查询
         let resolved = resolve_template_alias(id);
         self.with_conn(|conn| {
-            let data: Option<String> = conn
+            let row: Option<(String, String, bool)> = conn
                 .query_row(
-                    "SELECT data FROM ad_templates WHERE id = ?1",
+                    "SELECT data, origin, edited FROM ad_templates WHERE id = ?1",
                     rusqlite::params![resolved],
-                    |row| row.get(0),
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)? != 0,
+                        ))
+                    },
                 )
                 .map(Some)
                 .or_else(|e| match e {
                     rusqlite::Error::QueryReturnedNoRows => Ok(None),
                     other => Err(other.to_string()),
                 })?;
-            Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+            Ok(row.and_then(|(data, origin, edited)| {
+                serde_json::from_str::<ScriptTemplate>(&data)
+                    .ok()
+                    .map(|template| ManagedTemplate {
+                        template,
+                        meta: ManagedMeta { origin, edited },
+                    })
+            }))
+        })
+    }
+
+    pub fn list_templates_with_meta(&self) -> Result<Vec<ManagedTemplate>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data, origin, edited FROM ad_templates ORDER BY id")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for row in rows.flatten() {
+                let (data, origin, edited) = row;
+                match serde_json::from_str::<ScriptTemplate>(&data) {
+                    Ok(template) => list.push(ManagedTemplate {
+                        template,
+                        meta: ManagedMeta { origin, edited },
+                    }),
+                    Err(e) => log::error!("模板反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    /// 保存模板（新增或更新）：自定义创建 origin=custom；内置编辑后保留 origin=builtin 但 edited=1
+    pub fn save_template(&self, t: &ScriptTemplate) -> Result<ScriptTemplate, String> {
+        let now = now_iso();
+        let data = serde_json::to_string(t).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            let existing: Option<(String, bool)> = conn
+                .query_row(
+                    "SELECT origin, edited FROM ad_templates WHERE id = ?1",
+                    rusqlite::params![t.id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            let origin = existing
+                .as_ref()
+                .map(|(o, _)| o.clone())
+                .unwrap_or_else(|| ORIGIN_CUSTOM.to_string());
+            conn.execute(
+                "INSERT INTO ad_templates (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 1)
+                 ON CONFLICT(id) DO UPDATE SET data = ?2, updated_at = ?3, edited = 1",
+                rusqlite::params![t.id, data, now, origin],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })?;
+        Ok(t.clone())
+    }
+
+    /// 删除模板：内置模板禁止删除（可改 status=disabled 停用），自定义模板可删
+    pub fn delete_template(&self, id: &str) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let meta: Option<(String, bool)> = conn
+                .query_row(
+                    "SELECT origin, edited FROM ad_templates WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            let Some((origin, _)) = meta else {
+                return Ok(false);
+            };
+            if origin == ORIGIN_BUILTIN {
+                return Err("内置模板不可删除，可将其状态改为停用".to_string());
+            }
+            let n = conn
+                .execute(
+                    "DELETE FROM ad_templates WHERE id = ?1",
+                    rusqlite::params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(n > 0)
+        })
+    }
+
+    pub fn get_industry_pack_with_meta(&self, id: &str) -> Result<Option<ManagedPack>, String> {
+        self.with_conn(|conn| {
+            let row: Option<(String, String, bool)> = conn
+                .query_row(
+                    "SELECT data, origin, edited FROM ad_industry_packs WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)? != 0,
+                        ))
+                    },
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(row.and_then(|(data, origin, edited)| {
+                serde_json::from_str::<IndustryPack>(&data)
+                    .ok()
+                    .map(|pack| ManagedPack {
+                        pack,
+                        meta: ManagedMeta { origin, edited },
+                    })
+            }))
+        })
+    }
+
+    pub fn list_industry_packs_with_meta(&self) -> Result<Vec<ManagedPack>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data, origin, edited FROM ad_industry_packs ORDER BY id")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, i64>(2)? != 0,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for row in rows.flatten() {
+                let (data, origin, edited) = row;
+                match serde_json::from_str::<IndustryPack>(&data) {
+                    Ok(pack) => list.push(ManagedPack {
+                        pack,
+                        meta: ManagedMeta { origin, edited },
+                    }),
+                    Err(e) => log::error!("行业包反序列化失败: {}", e),
+                }
+            }
+            Ok(list)
+        })
+    }
+
+    /// 保存行业包（新增或更新）：行业名唯一（决定模板按行业匹配包）
+    pub fn save_industry_pack(&self, p: &IndustryPack) -> Result<IndustryPack, String> {
+        let now = now_iso();
+        let data = serde_json::to_string(p).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            // 逐行检查行业名唯一（JSON blob，不用 SQL 条件）
+            let mut stmt = conn
+                .prepare("SELECT id, data FROM ad_industry_packs WHERE id != ?1")
+                .map_err(|e| e.to_string())?;
+            let other_rows = stmt
+                .query_map(rusqlite::params![p.id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| e.to_string())?
+                .filter_map(|r| r.ok())
+                .collect::<Vec<_>>();
+            for (oid, odata) in other_rows {
+                if let Ok(other) = serde_json::from_str::<IndustryPack>(&odata) {
+                    if other.industry == p.industry {
+                        return Err(format!(
+                            "行业「{}」已被行业包 {} 使用，一个行业只能对应一个包",
+                            p.industry, oid
+                        ));
+                    }
+                }
+            }
+            let existing: Option<(String, bool)> = conn
+                .query_row(
+                    "SELECT origin, edited FROM ad_industry_packs WHERE id = ?1",
+                    rusqlite::params![p.id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            let origin = existing
+                .as_ref()
+                .map(|(o, _)| o.clone())
+                .unwrap_or_else(|| ORIGIN_CUSTOM.to_string());
+            conn.execute(
+                "INSERT INTO ad_industry_packs (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 1)
+                 ON CONFLICT(id) DO UPDATE SET data = ?2, updated_at = ?3, edited = 1",
+                rusqlite::params![p.id, data, now, origin],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })?;
+        Ok(p.clone())
+    }
+
+    /// 删除行业包：内置禁止删除；自定义删除前由 handler 校验是否被模板引用
+    pub fn delete_industry_pack(&self, id: &str) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let meta: Option<String> = conn
+                .query_row(
+                    "SELECT origin FROM ad_industry_packs WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get::<_, String>(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            let Some(origin) = meta else {
+                return Ok(false);
+            };
+            if origin == ORIGIN_BUILTIN {
+                return Err("内置行业包不可删除，可将其状态改为停用".to_string());
+            }
+            let n = conn
+                .execute(
+                    "DELETE FROM ad_industry_packs WHERE id = ?1",
+                    rusqlite::params![id],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(n > 0)
         })
     }
 
@@ -1356,14 +1828,521 @@ impl AdStore {
                 .transpose()
         })
     }
+
+    // ===== 配置中心（长期内容配置层）=====
+
+    fn seed_config_row(
+        &self,
+        table: ConfigTable,
+        id: &str,
+        data: &serde_json::Value,
+    ) -> Result<(), String> {
+        let t = table.as_str();
+        self.with_conn(|conn| {
+            let existing: Option<(String, String, bool)> = conn
+                .query_row(
+                    &format!("SELECT data, origin, edited FROM {} WHERE id = ?1", t),
+                    rusqlite::params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)? != 0,
+                        ))
+                    },
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            match existing {
+                None => {
+                    let raw = serde_json::to_string(data).map_err(|e| e.to_string())?;
+                    conn.execute(
+                        &format!(
+                            "INSERT INTO {} (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 0)",
+                            t
+                        ),
+                        rusqlite::params![id, raw, now_iso(), ORIGIN_BUILTIN],
+                    )
+                    .map_err(|e| e.to_string())?;
+                }
+                Some((old_data, origin, edited)) => {
+                    if edited || origin != ORIGIN_BUILTIN {
+                        return Ok(());
+                    }
+                    let old_v = serde_json::from_str::<serde_json::Value>(&old_data)
+                        .ok()
+                        .and_then(|v| v.get("version").and_then(|x| x.as_str()).map(str::to_string))
+                        .unwrap_or_default();
+                    let new_v = data
+                        .get("version")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !new_v.is_empty() && old_v != new_v {
+                        let raw = serde_json::to_string(data).map_err(|e| e.to_string())?;
+                        conn.execute(
+                            &format!(
+                                "UPDATE {} SET data = ?1, updated_at = ?2 WHERE id = ?3",
+                                t
+                            ),
+                            rusqlite::params![raw, now_iso(), id],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        log::info!("配置 {} 从 {} 升级到 {}", id, old_v, new_v);
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// 播种配置中心内置数据（只播一次；用户改动/自定义行不覆盖）
+    fn seed_config_center(&self) -> Result<(), String> {
+        // 1. 事实字段库：从内置行业包 fact_schema 抽取
+        for p in soma_core::workorder::builtin_industry_packs_seed() {
+            for f in &p.fact_schema {
+                let id = format!("{}:{}", p.id, f.key);
+                let mut v = serde_json::to_value(f).unwrap_or(serde_json::Value::Null);
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("pack_id".into(), p.id.clone().into());
+                    o.insert("industry".into(), p.industry.clone().into());
+                }
+                self.seed_config_row(ConfigTable::FactFields, &id, &v)?;
+            }
+        }
+
+        // 2. 事实键别名（表为空才播种，避免删除后被重启重新塞回）
+        let alias_count: i64 = self.with_conn(|conn| {
+            conn.query_row("SELECT COUNT(*) FROM ad_fact_aliases", [], |row| row.get(0))
+                .map_err(|e| e.to_string())
+        })?;
+        if alias_count == 0 {
+            for (alias, canonical) in soma_core::workorder::FACT_KEY_ALIASES {
+                self.save_fact_alias(alias, canonical)?;
+            }
+        }
+
+        // 3. 全局合规词（blocked / evidence_required）
+        for (idx, term) in soma_core::workorder::COPY_COMPLIANCE_BANNED_WORDS
+            .iter()
+            .enumerate()
+        {
+            let id = format!("global_blocked_{:03}", idx);
+            let v = serde_json::json!({
+                "term": term,
+                "level": "blocked",
+                "scope": "global",
+                "status": "enabled",
+                "sort_order": idx as i64
+            });
+            self.seed_config_row(ConfigTable::ComplianceRules, &id, &v)?;
+        }
+        for (idx, term) in soma_core::workorder::EXPERIENCE_CLAIM_WORDS.iter().enumerate() {
+            let id = format!("global_evidence_{:03}", idx);
+            let v = serde_json::json!({
+                "term": term,
+                "level": "evidence_required",
+                "scope": "global",
+                "status": "enabled",
+                "sort_order": idx as i64
+            });
+            self.seed_config_row(ConfigTable::ComplianceRules, &id, &v)?;
+        }
+
+        // 4. 提示词模板：文案生成系统提示词（变量占位）+ 全局写实风格后缀
+        self.seed_config_row(
+            ConfigTable::PromptTemplates,
+            "copy_generate_default",
+            &serde_json::json!({
+                "scene": "copy_generate",
+                "name": "文案生成系统提示词",
+                "version": "1.0.0",
+                "status": "enabled",
+                "variables": ["chapter_rules", "experience_note", "forbidden_note"],
+                "content": "你是短视频广告口播文案撰稿人。根据给定的事实字段，先撰写一条连贯的完整口播叙述（像真人从头讲到尾的一段分享），再按给定分段切分输出。\n\n硬性要求：\n1. 只输出一个 JSON 对象，格式：{\"segments\":[{\"key\":\"分段key\",\"copy\":\"文案\"}]}，不要代码围栏、不要任何解释\n2. 每段 copy 的字数（含标点）不得超过该段给出的 char_budget，宁可短不可超\n3. 口语化、有钩子，符合分段 label 的定位，像真人主播说的话\n4. 整条文案必须连成一段完整叙述：后一段开头要自然承接前一段的话头（用动作结果、视线引导、空间推进或话题递进衔接），全部段落连起来读是一段完整的真人分享，严禁每段各自成篇、互不相干；承接方式要多样化，不得每段都用同一个连接词{chapter_rules}\n5. 只能使用给定事实字段中的信息，严禁编造价格、功效、医疗断言、资质、销量；不得把产品或项目与外貌/状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等），改用体验式表达（「最近在用…」「感觉…」），只描述使用体验与真实感受\n6. 若分段给出 perspective（叙事视角），必须严格遵守该视角的说话人与口吻，不得串视角；给出 role（说话人角色）时，文案要符合该角色的身份；对话段相邻两句必须构成完整问答：后一句必须直接承接前一句的话头（回答问题/接住吐槽），严禁答非所问、严禁两句方向矛盾、严禁各自成段；规则优先级：视角（本条）＞ 承接（规则 4）＞ 字数（规则 2）——承接必须在该段视角内完成，不得为衔接切换说话人口吻\n7. 行动号召类文案使用软性合规表达（如「到店了解」「试试看」「来咨询」「私信了解」），禁用「买」「下单」「抢购」「限时」「立减」等硬广词，不得承诺效果；各段文案功能不得重复：号召/邀请话术只出现在 perspective 指明为号召的段落，其他段落不得出现号召话术\n8. 禁止预告式元叙述：不得出现「后面说」「接下来讲」「等下告诉你」「最后再说」这类对本段之外内容的预告；段落之间靠自然承接词衔接，不靠「预告下一段」来连接。每段只讲 label 指定的一件事，不得提前替下一段把它的内容说完（分段若给出 next_function，本段严禁涉及该功能的内容）\n9. 体验声明约束（全局策略，优先级高于承接与字数）{experience_note}\n10. 全部使用中文{forbidden_note}"
+            }),
+        )?;
+        self.seed_config_row(
+            ConfigTable::PromptTemplates,
+            "realistic_style_suffix",
+            &serde_json::json!({
+                "scene": "realistic_style_suffix",
+                "name": "全局写实风格后缀",
+                "version": "1.0.0",
+                "status": "enabled",
+                "variables": [],
+                "content": "\n\n风格要求：真实自然的生活纪实感，保持人物真实皮肤纹理与细节，不要美颜磨皮，不要精致妆感，自然室内光线，手机实拍质感。"
+            }),
+        )?;
+
+        // 5. 字典：发布渠道 / 画幅 / 分辨率 / 转场
+        for (code, label, order) in [
+            ("douyin", "抖音", 1),
+            ("kuaishou", "快手", 2),
+            ("wechatmp", "微信公众号", 3),
+            ("wxvideo", "微信视频号", 4),
+            ("own_site", "自有站点", 5),
+            ("other", "其他", 99),
+        ] {
+            self.seed_config_row(
+                ConfigTable::Dictionaries,
+                &format!("channel:{}", code),
+                &serde_json::json!({
+                    "kind": "channel", "code": code, "label": label,
+                    "sort_order": order, "enabled": true
+                }),
+            )?;
+        }
+        for (code, label, order) in [("9:16", "竖屏 9:16", 1), ("16:9", "横屏 16:9", 2), ("1:1", "方形 1:1", 3)] {
+            self.seed_config_row(
+                ConfigTable::Dictionaries,
+                &format!("aspect_ratio:{}", code),
+                &serde_json::json!({
+                    "kind": "aspect_ratio", "code": code, "label": label,
+                    "sort_order": order, "enabled": true
+                }),
+            )?;
+        }
+        for (code, label, order) in [("540p", "540p", 1), ("720p", "720p", 2), ("1080p", "1080p", 3)] {
+            self.seed_config_row(
+                ConfigTable::Dictionaries,
+                &format!("video_quality:{}", code),
+                &serde_json::json!({
+                    "kind": "video_quality", "code": code, "label": label,
+                    "sort_order": order, "enabled": true
+                }),
+            )?;
+        }
+        for (code, label, order) in [
+            ("cut", "硬切", 1),
+            ("dissolve", "叠化", 2),
+            ("push_in", "推近", 3),
+            ("match_cut", "匹配剪辑", 4),
+        ] {
+            self.seed_config_row(
+                ConfigTable::Dictionaries,
+                &format!("transition:{}", code),
+                &serde_json::json!({
+                    "kind": "transition", "code": code, "label": label,
+                    "sort_order": order, "enabled": true
+                }),
+            )?;
+        }
+
+        // 6. 字幕/花字样式（与 resource/adwork_subtitle.py STYLES 对齐）
+        for (code, data) in [
+            ("normal", serde_json::json!({"name":"普通字幕","fill":[255,255,255,255],"stroke":[0,0,0,235],"box":null,"font_scale":1.0,"status":"enabled"})),
+            ("title_yellow", serde_json::json!({"name":"黄字深描边","fill":[255,213,61,255],"stroke":[74,34,0,255],"box":[214,40,40,215],"font_scale":1.28,"status":"enabled"})),
+            ("title_sticker", serde_json::json!({"name":"白字粉描边贴纸","fill":[255,255,255,255],"stroke":[196,30,90,255],"box":[255,79,121,225],"font_scale":1.15,"status":"enabled"})),
+            ("price_big", serde_json::json!({"name":"价格大字","fill":[255,213,61,255],"stroke":[74,34,0,255],"box":null,"font_scale":1.5,"status":"enabled"})),
+        ] {
+            self.seed_config_row(ConfigTable::CaptionStyles, code, &data)?;
+        }
+
+        // 7. 业务默认设置
+        for (key, value, desc) in [
+            ("default_aspect_ratio", serde_json::json!("9:16"), "工作单默认画幅"),
+            ("default_video_quality", serde_json::json!("540p"), "Vidu 默认分辨率（草稿省额度）"),
+            ("copy_chars_per_sec", serde_json::json!(4.5), "文案字数预算系数（字/秒）"),
+            ("copy_hard_limit", serde_json::json!(1.15), "超预算硬拦截倍率"),
+            ("default_experience_policy", serde_json::json!("none"), "新工作单默认体验声明策略"),
+            ("default_tts_provider", serde_json::json!("edge-tts"), "默认 TTS 供应商"),
+        ] {
+            self.seed_config_row(
+                ConfigTable::Settings,
+                key,
+                &serde_json::json!({"key": key, "value": value, "description": desc}),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn list_config_rows(&self, table: ConfigTable) -> Result<Vec<ConfigRow>, String> {
+        let t = table.as_str();
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT id, data, origin, edited, updated_at FROM {} ORDER BY id",
+                    t
+                ))
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)? != 0,
+                        row.get::<_, String>(4)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut list = Vec::new();
+            for row in rows.flatten() {
+                let (id, raw, origin, edited, updated_at) = row;
+                let data = serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null);
+                list.push(ConfigRow {
+                    id,
+                    data,
+                    origin,
+                    edited,
+                    updated_at,
+                });
+            }
+            Ok(list)
+        })
+    }
+
+    pub fn get_config_row(
+        &self,
+        table: ConfigTable,
+        id: &str,
+    ) -> Result<Option<ConfigRow>, String> {
+        let t = table.as_str();
+        self.with_conn(|conn| {
+            let row: Option<(String, String, String, bool, String)> = conn
+                .query_row(
+                    &format!(
+                        "SELECT id, data, origin, edited, updated_at FROM {} WHERE id = ?1",
+                        t
+                    ),
+                    rusqlite::params![id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, i64>(3)? != 0,
+                            row.get::<_, String>(4)?,
+                        ))
+                    },
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(row.map(|(id, raw, origin, edited, updated_at)| ConfigRow {
+                id,
+                data: serde_json::from_str(&raw).unwrap_or(serde_json::Value::Null),
+                origin,
+                edited,
+                updated_at,
+            }))
+        })
+    }
+
+    pub fn save_config_row(
+        &self,
+        table: ConfigTable,
+        id: &str,
+        data: &serde_json::Value,
+    ) -> Result<ConfigRow, String> {
+        let t = table.as_str();
+        let now = now_iso();
+        let raw = serde_json::to_string(data).map_err(|e| e.to_string())?;
+        self.with_conn(|conn| {
+            let existing: Option<(String, bool)> = conn
+                .query_row(
+                    &format!("SELECT origin, edited FROM {} WHERE id = ?1", t),
+                    rusqlite::params![id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)? != 0)),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            let origin = existing
+                .as_ref()
+                .map(|(o, _)| o.clone())
+                .unwrap_or_else(|| ORIGIN_CUSTOM.to_string());
+            conn.execute(
+                &format!(
+                    "INSERT INTO {} (id, data, updated_at, origin, edited) VALUES (?1, ?2, ?3, ?4, 1)
+                     ON CONFLICT(id) DO UPDATE SET data = ?2, updated_at = ?3, edited = 1",
+                    t
+                ),
+                rusqlite::params![id, raw, now, origin],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })?;
+        Ok(ConfigRow {
+            id: id.to_string(),
+            data: data.clone(),
+            origin: self
+                .get_config_row(table, id)?
+                .map(|r| r.origin)
+                .unwrap_or_else(|| ORIGIN_CUSTOM.to_string()),
+            edited: true,
+            updated_at: now,
+        })
+    }
+
+    pub fn delete_config_row(&self, table: ConfigTable, id: &str) -> Result<bool, String> {
+        let t = table.as_str();
+        self.with_conn(|conn| {
+            let origin: Option<String> = conn
+                .query_row(
+                    &format!("SELECT origin FROM {} WHERE id = ?1", t),
+                    rusqlite::params![id],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok();
+            let Some(origin) = origin else {
+                return Ok(false);
+            };
+            if origin == ORIGIN_BUILTIN {
+                return Err("内置配置不可删除，可改为停用/编辑覆盖".to_string());
+            }
+            let n = conn
+                .execute(&format!("DELETE FROM {} WHERE id = ?1", t), rusqlite::params![id])
+                .map_err(|e| e.to_string())?;
+            Ok(n > 0)
+        })
+    }
+
+    pub fn list_fact_aliases(&self) -> Result<Vec<(String, String)>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT alias, canonical FROM ad_fact_aliases ORDER BY alias")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .map_err(|e| e.to_string())?;
+            Ok(rows.filter_map(|r| r.ok()).collect())
+        })
+    }
+
+    pub fn save_fact_alias(&self, alias: &str, canonical: &str) -> Result<(), String> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_fact_aliases (alias, canonical, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(alias) DO UPDATE SET canonical = ?2, updated_at = ?3",
+                rusqlite::params![alias, canonical, now_iso()],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn delete_fact_alias(&self, alias: &str) -> Result<bool, String> {
+        self.with_conn(|conn| {
+            let n = conn
+                .execute(
+                    "DELETE FROM ad_fact_aliases WHERE alias = ?1",
+                    rusqlite::params![alias],
+                )
+                .map_err(|e| e.to_string())?;
+            Ok(n > 0)
+        })
+    }
+
+    pub fn insert_audit(
+        &self,
+        actor: &str,
+        action: &str,
+        target_type: &str,
+        target_id: &str,
+        before: Option<&serde_json::Value>,
+        after: Option<&serde_json::Value>,
+    ) -> Result<(), String> {
+        let before_s = before.map(|v| serde_json::to_string(v).unwrap_or_default());
+        let after_s = after.map(|v| serde_json::to_string(v).unwrap_or_default());
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO ad_audit_logs (id, actor, action, target_type, target_id, before, after, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                rusqlite::params![
+                    soma_core::utils::get_uuid(),
+                    actor,
+                    action,
+                    target_type,
+                    target_id,
+                    before_s,
+                    after_s,
+                    now_iso()
+                ],
+            )
+            .map_err(|e| e.to_string())?;
+            Ok(())
+        })
+    }
+
+    pub fn list_audits(
+        &self,
+        target_type: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AuditLog>, String> {
+        self.with_conn(|conn| {
+            let limit = limit.clamp(1, 1000) as i64;
+            let mut out = Vec::new();
+            if let Some(tt) = target_type.filter(|s| !s.trim().is_empty()) {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, actor, action, target_type, target_id, before, after, created_at
+                         FROM ad_audit_logs WHERE target_type = ?1 ORDER BY created_at DESC LIMIT ?2",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(rusqlite::params![tt, limit], |row| {
+                        Ok(AuditLog {
+                            id: row.get(0)?,
+                            actor: row.get(1)?,
+                            action: row.get(2)?,
+                            target_type: row.get(3)?,
+                            target_id: row.get(4)?,
+                            before: row.get(5)?,
+                            after: row.get(6)?,
+                            created_at: row.get(7)?,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?;
+                out.extend(rows.flatten());
+            } else {
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, actor, action, target_type, target_id, before, after, created_at
+                         FROM ad_audit_logs ORDER BY created_at DESC LIMIT ?1",
+                    )
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map(rusqlite::params![limit], |row| {
+                        Ok(AuditLog {
+                            id: row.get(0)?,
+                            actor: row.get(1)?,
+                            action: row.get(2)?,
+                            target_type: row.get(3)?,
+                            target_id: row.get(4)?,
+                            before: row.get(5)?,
+                            after: row.get(6)?,
+                            created_at: row.get(7)?,
+                        })
+                    })
+                    .map_err(|e| e.to_string())?;
+                out.extend(rows.flatten());
+            }
+            Ok(out)
+        })
+    }
 }
 
 /// 模板对应的行业包（P1.5）：按行业映射到内置包；没有匹配返回 None
 pub fn pack_for_template(template: &ScriptTemplate) -> Result<Option<IndustryPack>, String> {
-    match soma_core::workorder::pack_id_for_template(template) {
-        Some(pid) => with_ad_store(|s| s.get_industry_pack(&pid)),
-        None => Ok(None),
+    if let Some(pid) = soma_core::workorder::pack_id_for_template(template) {
+        return with_ad_store(|s| s.get_industry_pack(&pid));
     }
+    // 自定义行业：按行业名匹配启用中的行业包（行业名在保存时保证唯一）
+    with_ad_store(|s| {
+        let list = s.list_industry_packs()?;
+        Ok(list
+            .into_iter()
+            .find(|p| p.industry == template.industry && p.status == "enabled"))
+    })
 }
 
 /// 取工作单生效模板（2026-12-29 用户拍板：活跃单跟随模板，已验收单冻结快照）
@@ -1403,6 +2382,74 @@ pub fn effective_template(project: &AdProject) -> Result<ScriptTemplate, String>
         return Ok(snap.clone());
     }
     Err(format!("模板 {} 不存在", project.template_id))
+}
+
+/// 生效合规规则（长期 DB 化入口）：DB 全局规则表 + 行业包增量合并去重。
+/// DB 未初始化/表为空时回落代码内置常量，保证极端情况仍能安全兜底。
+pub fn effective_compliance_rules(pack: Option<&IndustryPack>) -> (Vec<String>, Vec<String>) {
+    let mut blocked: Vec<String> = Vec::new();
+    let mut evidence: Vec<String> = Vec::new();
+    let mut loaded = false;
+    if let Ok(rows) = with_ad_store(|s| s.list_config_rows(ConfigTable::ComplianceRules)) {
+        for r in rows {
+            if r.data.get("status").and_then(|v| v.as_str()) == Some("disabled") {
+                continue;
+            }
+            let Some(term) = r.data.get("term").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            match r.data.get("level").and_then(|v| v.as_str()) {
+                Some("blocked") => blocked.push(term.to_string()),
+                Some("evidence_required") => evidence.push(term.to_string()),
+                _ => {}
+            }
+            loaded = true;
+        }
+    }
+    if !loaded {
+        blocked = soma_core::workorder::COPY_COMPLIANCE_BANNED_WORDS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        evidence = soma_core::workorder::EXPERIENCE_CLAIM_WORDS
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+    }
+    if let Some(p) = pack {
+        blocked.extend(p.compliance.blocked.iter().cloned());
+        evidence.extend(p.compliance.evidence_required.iter().cloned());
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    blocked.retain(|w| !w.trim().is_empty() && seen.insert(w.clone()));
+    let mut seen2 = std::collections::BTreeSet::new();
+    evidence.retain(|w| !w.trim().is_empty() && seen2.insert(w.clone()));
+    (blocked, evidence)
+}
+
+/// 取启用中的提示词模板（scene=copy_generate / realistic_style_suffix），无则 None 走代码降级
+pub fn active_prompt_template(scene: &str) -> Result<Option<String>, String> {
+    let rows = with_ad_store(|s| s.list_config_rows(ConfigTable::PromptTemplates))?;
+    Ok(rows.into_iter().find_map(|r| {
+        if r.data.get("scene").and_then(|v| v.as_str()) == Some(scene)
+            && r.data.get("status").and_then(|v| v.as_str()) != Some("disabled")
+        {
+            r.data
+                .get("content")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string())
+        } else {
+            None
+        }
+    }))
+}
+
+/// 取业务默认设置值（key → JSON value）
+pub fn setting_value(key: &str) -> Option<serde_json::Value> {
+    with_ad_store(|s| s.get_config_row(ConfigTable::Settings, key))
+        .ok()
+        .flatten()
+        .and_then(|r| r.data.get("value").cloned())
 }
 
 /// 拿到全局存储；未初始化时返回错误（handler 层转成用户可读文案）
@@ -1564,7 +2611,7 @@ mod tests {
         store.seed_builtin_templates().unwrap();
         assert_eq!(
             store.get_template("t8_beauty_visit").unwrap().unwrap().version,
-            "3.2.0"
+            "3.3.0"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -1591,11 +2638,146 @@ mod tests {
             .get_template("t8_beauty_visit")
             .unwrap()
             .expect("T8 应存在");
-        assert_eq!(t8.version, "3.2.0");
+        assert_eq!(t8.version, "3.3.0");
         assert!(
             t8.segments[0].continuity_out.is_some(),
             "升级后①段应带 continuity_out"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 2026-12-31 DB 化管理：内置模板被用户编辑后，播种升级不再覆盖；自定义模板不受影响
+    #[test]
+    fn test_template_seed_respects_user_edit() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        store.seed_builtin_templates().unwrap();
+        // 模拟用户编辑内置 T8：改名
+        let mut edited = store.get_template("t8_beauty_visit").unwrap().unwrap();
+        edited.name = "我改过的 T8".to_string();
+        store.save_template(&edited).unwrap();
+        let mt = store.get_template_with_meta("t8_beauty_visit").unwrap().unwrap();
+        assert_eq!(mt.meta.origin, ORIGIN_BUILTIN);
+        assert!(mt.meta.edited);
+
+        // 再播种（即便升级链版本匹配）不覆盖用户改动
+        let mut old_seed = soma_core::workorder::t8_beauty_visit_seed();
+        old_seed.version = "3.2.0".to_string();
+        store.seed_template(&old_seed, Some(&["3.2.0"])).unwrap();
+        let after = store.get_template("t8_beauty_visit").unwrap().unwrap();
+        assert_eq!(after.name, "我改过的 T8");
+
+        // 自定义模板：可保存、可删除
+        let mut custom = store.get_template("t9_product_intro").unwrap().unwrap();
+        custom.id = "custom_tpl".to_string();
+        custom.name = "自定义模板".to_string();
+        store.save_template(&custom).unwrap();
+        let meta = store
+            .get_template_with_meta("custom_tpl")
+            .unwrap()
+            .unwrap()
+            .meta;
+        assert_eq!(meta.origin, ORIGIN_CUSTOM);
+        assert!(store.delete_template("custom_tpl").unwrap());
+        // 内置模板不可删除
+        assert!(store.delete_template("t9_product_intro").is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 2026-12-31 DB 化管理：行业包播种让位用户改动；行业名唯一；内置不可删
+    #[test]
+    fn test_pack_seed_and_crud_rules() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        store.seed_builtin_industry_packs().unwrap();
+        // 用户编辑内置餐饮包
+        let mut edited = store.get_industry_pack("restaurant").unwrap().unwrap();
+        edited.version = "9.9.9".to_string();
+        edited.name = "我改过的餐饮包".to_string();
+        store.save_industry_pack(&edited).unwrap();
+        // 再播种不覆盖
+        store.seed_builtin_industry_packs().unwrap();
+        let after = store.get_industry_pack("restaurant").unwrap().unwrap();
+        assert_eq!(after.name, "我改过的餐饮包");
+        assert_eq!(after.version, "9.9.9");
+
+        // 新建自定义行业包
+        let mut p = store.get_industry_pack("beauty_skin").unwrap().unwrap();
+        p.id = "fitness".to_string();
+        p.industry = "健身".to_string();
+        p.name = "健身包".to_string();
+        store.save_industry_pack(&p).unwrap();
+        // 行业名重复被拒
+        let mut dup = p.clone();
+        dup.id = "fitness2".to_string();
+        let err = store.save_industry_pack(&dup).unwrap_err();
+        assert!(err.contains("已被行业包"));
+        // 内置不可删，自定义可删
+        assert!(store.delete_industry_pack("beauty_skin").is_err());
+        assert!(store.delete_industry_pack("fitness").unwrap());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// 2026-12-31 配置中心：内置播种、编辑保护、审计日志
+    #[test]
+    fn test_config_center_seed_crud_and_audit() {
+        let path = std::env::temp_dir().join(format!(
+            "soma_ad_store_test_{}.db",
+            soma_core::utils::get_uuid()
+        ));
+        let store = AdStore::new(path.to_str().unwrap()).unwrap();
+        store.seed_config_center().unwrap();
+        // 合规词播种（全局 blocked + evidence）
+        let rules = store.list_config_rows(ConfigTable::ComplianceRules).unwrap();
+        assert!(rules.len() > 20);
+        assert!(rules.iter().any(|r| r.data.get("term").and_then(|v| v.as_str()) == Some("我用了")));
+        // 提示词模板播种
+        let prompts = store.list_config_rows(ConfigTable::PromptTemplates).unwrap();
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts.iter().any(|r| r.data.get("scene").and_then(|v| v.as_str()) == Some("copy_generate")));
+        // 事实字段库 / 别名 / 字典 / 样式 / 设置
+        assert!(!store.list_config_rows(ConfigTable::FactFields).unwrap().is_empty());
+        assert!(store.list_fact_aliases().unwrap().iter().any(|(a, c)| a == "care_focus" && c == "highlight"));
+        assert!(!store.list_config_rows(ConfigTable::Dictionaries).unwrap().is_empty());
+        assert_eq!(store.list_config_rows(ConfigTable::CaptionStyles).unwrap().len(), 4);
+        assert!(store.list_config_rows(ConfigTable::Settings).unwrap().iter().any(|r| r.id == "copy_hard_limit"));
+
+        // 编辑内置配置 → edited=true，再播种不覆盖
+        let mut rule = store
+            .get_config_row(ConfigTable::ComplianceRules, "global_blocked_000")
+            .unwrap()
+            .unwrap();
+        rule.data["term"] = serde_json::json!("测试自定义禁词");
+        store.save_config_row(ConfigTable::ComplianceRules, &rule.id, &rule.data).unwrap();
+        store.seed_config_center().unwrap();
+        let after = store
+            .get_config_row(ConfigTable::ComplianceRules, "global_blocked_000")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            after.data.get("term").and_then(|v| v.as_str()),
+            Some("测试自定义禁词")
+        );
+        assert!(after.edited);
+        // 内置不可删；自定义可删
+        assert!(store.delete_config_row(ConfigTable::ComplianceRules, "global_blocked_000").is_err());
+        let custom = serde_json::json!({"term":"自定义词","level":"blocked","scope":"global","status":"enabled"});
+        store.save_config_row(ConfigTable::ComplianceRules, "custom_rule_1", &custom).unwrap();
+        assert!(store.delete_config_row(ConfigTable::ComplianceRules, "custom_rule_1").unwrap());
+
+        // 审计日志写入与过滤
+        store
+            .insert_audit("admin", "save", "ad_compliance_rules", "global_blocked_000", None, Some(&rule.data))
+            .unwrap();
+        let logs = store.list_audits(Some("ad_compliance_rules"), 10).unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].actor, "admin");
         let _ = std::fs::remove_file(&path);
     }
 }

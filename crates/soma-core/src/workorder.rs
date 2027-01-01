@@ -320,6 +320,37 @@ pub fn check_copy_compliance(text: &str, experience_policy: &str) -> Option<Comp
     check_copy_compliance_with_pack(text, experience_policy, None)
 }
 
+/// 按显式规则表检查合规（长期 DB 化入口）：不依赖代码内置常量，调用方传入
+/// 已合并好的 blocked / evidence_required 词表（全局规则 + 行业包规则）。
+pub fn check_copy_compliance_with_rules(
+    text: &str,
+    experience_policy: &str,
+    blocked: &[String],
+    evidence_required: &[String],
+) -> Option<ComplianceHit> {
+    if let Some(term) = blocked
+        .iter()
+        .find(|w| !w.trim().is_empty() && text.contains(w.as_str()))
+    {
+        return Some(ComplianceHit {
+            term: term.clone(),
+            level: ComplianceLevel::Blocked,
+        });
+    }
+    if experience_policy != "real" {
+        if let Some(term) = evidence_required
+            .iter()
+            .find(|w| !w.trim().is_empty() && text.contains(w.as_str()))
+        {
+            return Some(ComplianceHit {
+                term: term.clone(),
+                level: ComplianceLevel::EvidenceRequired,
+            });
+        }
+    }
+    None
+}
+
 /// 带行业包的合规检查（P1.5）：全局禁词 + 包内 blocked/evidence_required 合并。
 pub fn check_copy_compliance_with_pack(
     text: &str,
@@ -569,7 +600,7 @@ pub fn beauty_skin_pack_seed() -> IndustryPack {
         id: "beauty_skin".to_string(),
         industry: "美肤".to_string(),
         name: "美肤·到店内容包".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         fact_schema: vec![
             FactField {
@@ -581,9 +612,16 @@ pub fn beauty_skin_pack_seed() -> IndustryPack {
             },
             FactField {
                 key: "highlight".to_string(),
-                label: "核心亮点（卖点/品质保证）".to_string(),
+                label: "核心亮点（卖点/品质保证；模板旧键 care_focus/quality_claim 自动映射）".to_string(),
                 field_type: "text".to_string(),
                 required: true,
+                options: vec![],
+            },
+            FactField {
+                key: "treatment_name".to_string(),
+                label: "护理项目名称（T8/T9 用）".to_string(),
+                field_type: "text".to_string(),
+                required: false,
                 options: vec![],
             },
             FactField {
@@ -595,6 +633,9 @@ pub fn beauty_skin_pack_seed() -> IndustryPack {
                     "熬夜后状态差显疲惫".to_string(),
                     "皮肤暗沉没气色".to_string(),
                     "换季干燥起皮".to_string(),
+                    "洗完脸紧绷干燥".to_string(),
+                    "熬夜加班后肤色暗沉".to_string(),
+                    "妆前卡粉不服帖".to_string(),
                 ],
             },
             FactField {
@@ -1460,7 +1501,8 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
         //   默认台词去面膜硬编码；视频槽 min_duration 对齐渲染口径（ceil(target×0.85)）。
         // v1.5.0（2026-12-31 字段口径清理）：pain_scene → pain_point 与 T7 统一；
         //   删除 promo（未被提示词/花字/台词库引用，且诱导价格话术与软 CTA 合规规则冲突）
-        version: "1.7.0".to_string(),
+        // v1.8.0（2026-12-31 模板集评审整改）：③承接文案去「敷膜」残留；四段补 narrative_perspective
+        version: "1.8.0".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         visual_style: Some(VisualStyle {
@@ -1550,7 +1592,10 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 ),
                 // §8-1 拍板选 A（2026-12-26）：ai_host 段台词进 prompt，由 Vidu 原生音轨出声（口型同步）
                 tts_copy_key: None,
-                narrative_perspective: None,
+                narrative_perspective: Some(
+                    "主播第一人称痛点开场：像跟朋友聊天一样戳中痛点场景，不承诺效果、不写因果；结尾把产品作为「答案」举到镜头前，行动号召统一留给④段"
+                        .to_string(),
+                ),
                 title_overlay: None,
                 // v1.2.0 镜间契约：①末主播举起产品 → ②切实拍特写
                 continuity_out: Some(
@@ -1580,7 +1625,10 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 }],
                 prompt_template: None,
                 tts_copy_key: Some("product_pitch".to_string()),
-                narrative_perspective: None,
+                narrative_perspective: Some(
+                    "介绍产品的卖点与基本使用方式，只讲事实字段里的内容，不虚构亲身体验、不承诺功效、不写因果；口吻服从项目体验声明策略，本段不出现号召话术"
+                        .to_string(),
+                ),
                 title_overlay: None,
                 // v1.2.0 镜间契约：②承接①"举起产品"切实拍特写（实拍段无提示词，契约只作镜序与文案上下文）
                 continuity_out: Some(
@@ -1618,11 +1666,14 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 }],
                 prompt_template: None,
                 tts_copy_key: Some("experience_copy".to_string()),
-                narrative_perspective: None,
+                narrative_perspective: Some(
+                    "以到店体验的观察/介绍口吻讲体验过程与感受，不承诺功效、不写因果；口吻服从项目体验声明策略（无真实体验证据时不得使用「我用了/敷完/做完」等第一人称体验表述）；本段不出现号召话术"
+                        .to_string(),
+                ),
                 title_overlay: None,
                 // v1.2.0 镜间契约：③承接②"产品特写"进入体验实拍；③末收在体验场景 → ④回到门店
                 continuity_out: Some(
-                    "体验过程结束，画面收在敷膜/接待的体验场景".to_string(),
+                    "体验过程结束，画面收在到店体验场景".to_string(),
                 ),
                 chapter_key: Some("ch2".to_string()),
                 shot_no: Some(3),
@@ -1668,7 +1719,10 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 ),
                 // §8-1 拍板选 A：ai_host 段台词进 prompt，由 Vidu 原生音轨出声
                 tts_copy_key: None,
-                narrative_perspective: None,
+                narrative_perspective: Some(
+                    "全片唯一的号召段：按事实字段 cta_type 指定的方式软性表达（试试看/了解/咨询），不用硬广词，不重复前段的体验内容；口吻服从项目体验声明策略"
+                        .to_string(),
+                ),
                 title_overlay: None,
                 // v1.2.0 镜间契约：④承接③"体验实拍收尾"回到门店前台；末镜无下一镜，continuity_out 留空
                 continuity_out: None,
@@ -1734,7 +1788,9 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
         // continuity_in+out 双向契约 / shot_no 镜序。段数、时长、槽位编码、提示词正文均不变。
         // v1.6.0（2026-12-31 镜头逻辑审计）：提示词去掉与全片视觉基线重复的风格句（窗光/皮肤/
         //   手机竖屏/浅景深），补 ②③④ transition_logic 与 match_cut/dissolve 标签
-        version: "1.8.0".to_string(),
+        // v1.9.0（2026-12-31 模板集评审整改）：①叙事视角去掉「最近在用/一直在用/下班也在用」
+        //   第一人称体验引导，改为服从项目体验声明策略；real 套 friend_hook 去结果暗示
+        version: "1.9.0".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         visual_style: Some(VisualStyle {
@@ -1839,7 +1895,7 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
                     // （你熬夜后好显疲惫啊）无论怎么接都别扭（2026-12-29 用户拍板）；
                     // pain_point 以反差形式出现在问句里，产品是"不显疲惫"的答案
                     // v1.4.13：台词库评审整改——去掉"全靠X才…"的因果承诺，改体验式表述（2026-12-29）
-                    "两句必须构成完整问答，像闺蜜日常唠嗑，不要像背广告词：friend_hook 是朋友对主角近况的随口发问（好奇、惊讶、追问或场景切入均可，落到 {pain_point} 的反差上）；lead_reply 是主角第一人称自然回应，用「最近在用/一直在用/下班也在用」这类体验式口吻带出「{product_name}」+ 一个真实感受（来自事实字段 care_focus 的核心描述，严禁编造 care_focus 之外的功效）；严禁把产品与状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等表述），只描述使用体验与感受。两句必须严格一问一答，lead_reply 必须正面承接 friend_hook 的话头，不要各自成段".to_string(),
+                    "两句必须构成完整问答，像闺蜜日常唠嗑，不要像背广告词：friend_hook 是朋友对主角近况的随口发问（好奇、惊讶、追问或场景切入均可，落到 {pain_point} 的反差上）；lead_reply 是主角自然回应，口吻服从项目体验声明策略（默认不使用「最近在用/我用了」等第一人称体验表述，可用「最近在了解/可以看看」这类介绍式口吻），带出「{product_name}」+ 事实字段 care_focus 的核心描述，严禁编造 care_focus 之外的功效；严禁把产品与状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等表述）。两句必须严格一问一答，lead_reply 必须正面承接 friend_hook 的话头，不要各自成段".to_string(),
                 ),
                 // v1.4.5：对齐样片——每段开头都有痛点/卖点花字，① 段用痛点事实做钩子标题
                 // v1.4.9：花字与对话同步——用台词字段 friend_hook（渲染时 copy_values 一并替换），
@@ -2062,6 +2118,8 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
 /// 共用「主打卖点」选项（受审：体验感受导向，不承诺功效）
 /// 2026-12-29 v1.4.15：从 5 个扩到 10 个——前 5 实物类，后 5 护理类，
 /// 让 T9 产品介绍型能覆盖实物产品和护理服务两类（不拆模板）
+/// 2026-12-31 调整：护理类原「做完…」命中体验声明词表（`做完`），在默认 none 策略下会被拦截；
+/// 改为「护理后肤感…」这类观察/结果描述，避免选项本身触发合规阻断。
 fn tpl_care_focus_options() -> Vec<String> {
     vec![
         // 实物类（洁面/护肤产品）
@@ -2070,11 +2128,11 @@ fn tpl_care_focus_options() -> Vec<String> {
         "泡沫细腻好冲洗".to_string(),
         "洗后清爽不油腻".to_string(),
         "淡淡香味很舒服".to_string(),
-        // 护理类（面部护理/SPA 服务）
-        "做完皮肤很水润".to_string(),
+        // 护理类（面部护理/SPA 服务）——不用「做完」等体验声明词
+        "护理后肤感水润".to_string(),
         "手法专业很放松".to_string(),
         "过程舒适很安心".to_string(),
-        "做完脸部很清爽".to_string(),
+        "护理后肤感清爽".to_string(),
         "环境私密很舒服".to_string(),
     ]
 }
@@ -2247,8 +2305,10 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
         id: "t8_beauty_visit".to_string(),
         name: "T8 美肤探店实拍（手机实拍风·三章六镜）".to_string(),
         // v3.0.0（2026-12-31 分镜编排层）：三章六镜 / 全片视觉基线 / continuity_in+out 双向契约 /
-        // 槽位重排（V1 进店跟拍、V2 护理区）；生成次数不变（仍是 6 镜，AI 段 2 次）。
-        version: "3.2.0".to_string(),
+        //   槽位重排（V1 进店跟拍、V2 护理区）；生成次数不变（仍是 6 镜，AI 段 2 次）。
+        // v3.3.0（2026-12-31 模板集评审整改）：③标题去「一客一用」硬编码；⑤叙事去掉已删除的
+        //   「服务规范」引用；价格默认台词改「{price_info}，明码标价。」避免语病
+        version: "3.3.0".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         visual_style: Some(VisualStyle {
@@ -2364,7 +2424,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
             },
             TemplateSegment {
                 key: "product_quality".to_string(),
-                title: "③ 产品品质（一客一用）".to_string(),
+                title: "③ 产品品质（用品与承诺）".to_string(),
                 seg_type: SEG_TYPE_NARRATION_OVER_LIVE.to_string(),
                 target_duration_secs: 4.0,
                 material_slots: vec![tpl_photo_slot("P1", product_photo)],
@@ -2449,7 +2509,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("price_pitch".to_string()),
                 narrative_perspective: Some(
-                    "小达人第一人称画外音：强调明码标价、无隐性消费、没有套路（承接服务规范的差异化信息），用价格拆解制造价值感，引用价格时数字必须与 {price_info} 完全一致，不得推算、改写、模糊化或四舍五入（如 {price_info} 为「两次89元」应说「两次89元」而非「一次几十块」），不承诺效果；本段禁止出现号召话术，号召统一留给⑥段".to_string(),
+                    "小达人第一人称画外音：强调明码标价、无隐性消费、没有套路（承接前文环境与用品信息），用价格拆解制造价值感，引用价格时数字必须与 {price_info} 完全一致，不得推算、改写、模糊化或四舍五入（如 {price_info} 为「两次89元」应说「两次89元」而非「一次几十块」），不承诺效果；本段禁止出现号召话术，号召统一留给⑥段".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "{price_info}".to_string(),
@@ -2582,7 +2642,7 @@ pub fn t8_beauty_copy_presets_seed() -> Vec<CopyPreset> {
             ("enter_narration", "进来之后先看看前台和环境。"),
             ("quality_pitch", "环境不错，{quality_claim}，细节到位。"),
             ("treatment_desc1", "护理区干净，{treatment_name}也专业。"),
-            ("price_pitch", "这次价格{price_info}。"),
+            ("price_pitch", "{price_info}，明码标价。"),
             ("cta_copy", "价格都写明白了，想了解的{cta_type}"),
         ],
     ),
@@ -2604,7 +2664,7 @@ pub fn t8_beauty_copy_presets_seed() -> Vec<CopyPreset> {
                 ("enter_narration", "先进去看看环境。"),
                 ("quality_pitch", "环境不错，{quality_claim}，细节到位。"),
                 ("treatment_desc1", "护理区干净，{treatment_name}也专业。"),
-                ("price_pitch", "这次价格{price_info}。"),
+                ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "价格都写明白了，想了解的{cta_type}"),
             ],
         ),
@@ -2626,7 +2686,7 @@ pub fn t8_beauty_copy_presets_seed() -> Vec<CopyPreset> {
                 ("enter_narration", "进来之后先看看环境。"),
                 ("quality_pitch", "环境不错，{quality_claim}，细节到位。"),
                 ("treatment_desc1", "护理区干净，{treatment_name}也专业。"),
-                ("price_pitch", "这次价格{price_info}。"),
+                ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "价格都写明白了，想了解的{cta_type}"),
             ],
         ),
@@ -2658,7 +2718,9 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
         // continuity_in+out 双向契约 / shot_no 镜序。段数、时长、槽位编码、提示词正文均不变。
         // v1.2.0（2026-12-31 镜头逻辑审计）：①去重复风格句（468→约 290 字，避免触发 560 截断），
         //   ②③去重复风格句；②③④ 补 transition_logic 与 match_cut/dissolve 标签
-        version: "1.5.0".to_string(),
+        // v1.6.0（2026-12-31 体验声明整改）：①③叙事视角去掉「最近在用/真实使用感受」等
+        //   第一人称体验引导，改为服从项目体验策略；护理类选项「做完…」改「护理后肤感…」
+        version: "1.6.0".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         visual_style: Some(VisualStyle {
@@ -2726,7 +2788,7 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: None,
                 narrative_perspective: Some(
-                    "主角第一人称对着镜头说话，像跟朋友分享最近在用的产品，口语自然；不得把产品与外貌/状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等），只描述使用体验与感受".to_string(),
+                    "主角第一人称对着镜头说话，像跟朋友介绍这款产品，口语自然；口吻服从项目体验声明策略（默认只介绍产品信息/了解，不使用「最近在用/我用了」等第一人称体验表述）；不得把产品与外貌/状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等）".to_string(),
                 ),
                 title_overlay: None,
                 // v1.1.0 镜间契约：①末主角放下产品 → ②切产品台面特写
@@ -2799,7 +2861,7 @@ pub fn t9_product_intro_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("product_scene".to_string()),
                 narrative_perspective: Some(
-                    "延续①②的第一人称画外音，讲这件产品在日常洗漱/护肤流程里的位置和真实使用感受，不重复②已说的卖点，不承诺功效、不写因果".to_string(),
+                    "延续①②的第一人称画外音，介绍这件产品在日常洗漱/护肤流程里的位置与质感特点，不重复②已说的卖点，不承诺功效、不写因果；体验声明按项目策略，默认只用观察/介绍式描述，不声称真实使用感受".to_string(),
                 ),
                 title_overlay: None,
                 // v1.1.0 镜间契约：③承接②"正面特写"改环绕展示；③末环拍定格 → ④门店空镜
@@ -3010,12 +3072,14 @@ pub fn rest_exp_ad_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "rest_exp_ad".to_string(),
         name: "R1 餐饮体验广告（AI主播+实拍）".to_string(),
-        version: "1.0.0".to_string(),
+        // v1.1.0（2026-12-31 模板集评审整改）：④补 business_name 可选事实（花字原本填不了）；
+        //   ③叙事改观察/介绍口吻，与默认 none 体验策略一致
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         industry: "餐饮".to_string(),
         visual_style: Some(rest_visual_style("写实餐饮体验")),
         narration_flow: Some(
-            "一个人从想吃、看到上桌，到吃完收尾，最后给出到店引导；每段承接上一段，不重复卖点。"
+            "一个人从想吃、看到上桌，到看完用餐环境收尾，最后给出到店引导；不声称吃过、不虚构味道，每段承接上一段，不重复卖点。"
                 .to_string(),
         ),
         chapters: vec![
@@ -3084,7 +3148,7 @@ pub fn rest_exp_ad_seed() -> ScriptTemplate {
                 copy_fields: vec![tpl_copy("experience_copy", "体验旁白", 36)],
                 prompt_template: None,
                 tts_copy_key: Some("experience_copy".to_string()),
-                narrative_perspective: Some("第一人称讲用餐体验与环境，只描述看到/感受到的，不承诺效果、不写因果".to_string()),
+                narrative_perspective: Some("以观察/介绍口吻讲用餐环境与上菜过程（如「可以看到/据介绍」），口吻服从项目体验声明策略（默认不虚构亲身体验、不声称吃过），不承诺效果、不写因果".to_string()),
                 title_overlay: None,
                 continuity_out: Some("放下筷子，画面收在餐桌与环境".to_string()),
                 chapter_key: Some("ch2".to_string()),
@@ -3103,7 +3167,7 @@ pub fn rest_exp_ad_seed() -> ScriptTemplate {
                     tpl_photo_slot("H1", "主角主体照（单人清晰正脸）"),
                     tpl_photo_slot("E1", "门店环境照（门头/就餐区，无人物）"),
                 ],
-                fact_fields: vec![],
+                fact_fields: vec![tpl_fact_text_optional("business_name", "门店名称（可选，不填则花字不显示）")],
                 copy_fields: vec![tpl_copy("cta_copy", "号召口播", 27)],
                 prompt_template: Some(
                     r#"以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角以半身中近景出镜，镜头稳定、景别不变，身后招牌清晰。面部与发型严格保持 [@图1] 一致，穿日常休闲服；背景与 [@图2] 严格一致。主角自然地看着镜头说「{cta_copy}」，conversational tone, not reading a script，不要播报腔。动作连贯，招手邀请后微笑收尾。口型与台词同步。"#.to_string(),
@@ -3131,7 +3195,8 @@ pub fn rest_visit_traffic_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "rest_visit_traffic".to_string(),
         name: "R7 餐饮到店引流（双人对话+实拍）".to_string(),
-        version: "1.0.0".to_string(),
+        // v1.1.0（2026-12-31 模板集评审整改）：①双人对话 copy_fields 补 role/voice 元数据
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         industry: "餐饮".to_string(),
         visual_style: Some(rest_visual_style("写实餐饮生活")),
@@ -3153,8 +3218,22 @@ pub fn rest_visit_traffic_seed() -> ScriptTemplate {
                 ],
                 fact_fields: vec![tpl_fact_text("product_name", "菜品/套餐名称"), tpl_fact_text("highlight", "核心亮点")],
                 copy_fields: vec![
-                    tpl_copy("friend_hook", "朋友发问", 12),
-                    tpl_copy("lead_reply", "主角回应", 24),
+                    CopyField {
+                        key: "friend_hook".to_string(),
+                        label: "朋友发问".to_string(),
+                        source: "ai_draft".to_string(),
+                        char_budget: Some(12),
+                        role: Some("朋友".to_string()),
+                        voice: Some("zh-CN-XiaoyiNeural".to_string()),
+                    },
+                    CopyField {
+                        key: "lead_reply".to_string(),
+                        label: "主角回应".to_string(),
+                        source: "ai_draft".to_string(),
+                        char_budget: Some(24),
+                        role: Some("主角".to_string()),
+                        voice: None,
+                    },
                 ],
                 prompt_template: Some(
                     r#"餐桌上，[@图1] 的朋友与 [@图2] 的主角面对面坐着，面部与发型严格保持各自参考照一致，穿日常休闲服。朋友像熟人一样随口问「{friend_hook}」；主角笑着回应「{lead_reply}」，随后把 [@图3] 所示的 {product_name} 推到画面中间展示，菜品外观与 [@图3] 严格一致。动作自然，口型与台词同步，表情不做作。"#.to_string(),
@@ -3652,7 +3731,9 @@ pub fn rest_dish_montage_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "rest_dish_montage".to_string(),
         name: "R10 餐饮探店蒙太奇（多菜快切·一菜一句）".to_string(),
-        version: "1.0.0".to_string(),
+        // v1.1.0（2026-12-31 模板集评审整改）：③硬编码 claim「现炒现做/现炒的」改观察式
+        //   「后厨锅气/灶火正旺」，避免无明档现炒的门店被模板文案误导
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         industry: "餐饮".to_string(),
         visual_style: Some(rest_visual_style("写实餐饮探店")),
@@ -3673,7 +3754,7 @@ pub fn rest_dish_montage_seed() -> ScriptTemplate {
                     tpl_photo_slot("E1", "门店门头照（招牌完整可读）"),
                 ],
                 fact_fields: vec![],
-                copy_fields: vec![tpl_copy("visit_hook", "开场口播", 16)],
+                copy_fields: vec![tpl_copy("visit_hook", "开场口播", 18)],
                 prompt_template: Some(
                     r#"以 [@图2] 的门店环境为实际背景，[@图1] 的主角站在门店前，微微转身面向镜头，抬手示意店内。面部与发型严格保持 [@图1] 一致，背景与 [@图2] 严格一致，店招文字不得篡改。主角自然地说「{visit_hook}」，conversational tone，不要播报腔。口型与台词同步。"#.to_string(),
                 ),
@@ -3729,7 +3810,7 @@ pub fn rest_dish_montage_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("kitchen_copy".to_string()),
                 narrative_perspective: Some("只描述所见：灶火、锅气、现做过程，不虚构口味".to_string()),
-                title_overlay: Some(TitleOverlay { text: "现炒现做".to_string(), style: "title_sticker".to_string(), duration_secs: 2.0 }),
+                title_overlay: Some(TitleOverlay { text: "后厨锅气".to_string(), style: "title_sticker".to_string(), duration_secs: 2.0 }),
                 continuity_out: Some("锅气腾起，镜头从灶台转向出菜口".to_string()),
                 chapter_key: Some("ch2".to_string()),
                 shot_no: Some(1),
@@ -3887,7 +3968,9 @@ pub fn rest_info_explain_seed() -> ScriptTemplate {
     ScriptTemplate {
         id: "rest_info_explain".to_string(),
         name: "R9 餐饮菜品介绍（纯AI·无需实拍）".to_string(),
-        version: "1.0.0".to_string(),
+        // v1.1.0（2026-12-31 模板集评审整改）：③文案字段标签「吃法旁白」改「菜品细节旁白」
+        //   （模板无吃法/搭配事实字段，避免运营误以为需填吃法）
+        version: "1.1.0".to_string(),
         status: "enabled".to_string(),
         industry: "餐饮".to_string(),
         visual_style: Some(rest_visual_style("写实餐饮菜品展示")),
@@ -3958,7 +4041,7 @@ pub fn rest_info_explain_seed() -> ScriptTemplate {
                     tpl_photo_slot("B1", "桌面场景照"),
                 ],
                 fact_fields: vec![],
-                copy_fields: vec![tpl_copy("dish_scene", "吃法旁白", 20)],
+                copy_fields: vec![tpl_copy("dish_scene", "菜品细节旁白", 20)],
                 prompt_template: Some(
                     r#"以 [@图2] 的桌面为背景，镜头从 [@图1] 菜品的左前方 45° 缓慢弧线绕到右前方，展示摆盘与食物质感，过程中轻微推近，画面中只出现这一道菜，不得添加其他菜，菜单文字保持模糊不可读。"#.to_string(),
                 ),
@@ -4017,7 +4100,7 @@ pub fn rest_exp_ad_presets_seed() -> Vec<CopyPreset> {
                 ("experience_copy", "店里环境干净，上菜节奏也舒服，适合慢慢吃。"),
                 ("cta_copy", "想试就{cta_type}，到店看看菜单。"),
             ]),
-            "experience_ad", "need", "none", &["person_on_camera", "dish_closeup"],
+            "experience_ad", "need", "none", &["person_on_camera", "product_closeup"],
         ),
         with_meta(
             mk_copy_preset(tid, "rest_exp_curiosity", "好奇开场", "用反问带出菜品，无体验声明", false, 2, &[
@@ -4026,7 +4109,7 @@ pub fn rest_exp_ad_presets_seed() -> Vec<CopyPreset> {
                 ("experience_copy", "店里环境干净，上菜节奏也舒服，适合慢慢吃。"),
                 ("cta_copy", "想试就{cta_type}，到店看看菜单。"),
             ]),
-            "experience_ad", "curiosity", "none", &["person_on_camera", "dish_closeup"],
+            "experience_ad", "curiosity", "none", &["person_on_camera", "product_closeup"],
         ),
     ]
 }
@@ -4039,7 +4122,7 @@ pub fn rest_visit_traffic_presets_seed() -> Vec<CopyPreset> {
             mk_copy_preset(tid, "rest_visit_need", "求推荐·默认", "朋友问推荐，主角介绍菜品与到店方式（默认）", true, 1, &[
                 ("friend_hook", "这家有什么推荐？"),
                 ("lead_reply", "可以看看{product_name}，{highlight}。"),
-                ("dish_pitch", "就是它，{highlight}。"),
+                ("dish_pitch", "这盘就是{product_name}，上桌趁热。"),
                 ("store_guide", "店里能直接点，服务员会介绍。"),
                 ("cta_copy", "想试就{cta_type}。"),
             ]),
@@ -4049,7 +4132,7 @@ pub fn rest_visit_traffic_presets_seed() -> Vec<CopyPreset> {
             mk_copy_preset(tid, "rest_visit_curiosity", "招牌好奇", "朋友问招牌，主角介绍", false, 2, &[
                 ("friend_hook", "这家店有啥招牌？"),
                 ("lead_reply", "招牌是{product_name}，{highlight}。"),
-                ("dish_pitch", "就是它，{highlight}。"),
+                ("dish_pitch", "这盘就是{product_name}，上桌趁热。"),
                 ("store_guide", "店里能直接点，服务员会介绍。"),
                 ("cta_copy", "想试就{cta_type}。"),
             ]),
@@ -4064,14 +4147,14 @@ pub fn rest_space_tour_presets_seed() -> Vec<CopyPreset> {
     vec![
         with_meta(
             mk_copy_preset(tid, "rest_tour_detail", "细节开场·默认", "从招牌菜细节切入的探店（默认）", true, 1, &[
-                ("visit_hook", "这家{product_name}，进去看看。"),
+                ("visit_hook", "这家店的{product_name}，进去看看。"),
                 ("enter_narration", "进来先看看环境和明档。"),
                 ("dish_pitch", "{product_name}，{highlight}。"),
                 ("dining_copy", "就餐区干净，上菜也快。"),
                 ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "detail", "none", &["space", "dish_closeup"],
+            "space_tour", "detail", "none", &["space", "product_closeup"],
         ),
         with_meta(
             mk_copy_preset(tid, "rest_tour_curiosity", "好奇开场", "用「藏了什么招牌菜」开场", false, 2, &[
@@ -4082,7 +4165,7 @@ pub fn rest_space_tour_presets_seed() -> Vec<CopyPreset> {
                 ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "curiosity", "none", &["space", "dish_closeup"],
+            "space_tour", "curiosity", "none", &["space", "product_closeup"],
         ),
     ]
 }
@@ -4093,15 +4176,15 @@ pub fn rest_space_tour_duo_presets_seed() -> Vec<CopyPreset> {
     vec![
         with_meta(
             mk_copy_preset(tid, "rest_duo_detail", "细节开场·默认", "从招牌菜细节切入，两道菜各一句（默认）", true, 1, &[
-                ("visit_hook", "这家{product_name}，进去看看。"),
+                ("visit_hook", "这家店的{product_name}，进去看看。"),
                 ("enter_narration", "进来先看看环境和明档。"),
                 ("dish_pitch", "{product_name}，{highlight}。"),
-                ("dish_pitch_b", "再尝{product_name_b}，{highlight_b}。"),
+                ("dish_pitch_b", "还有{product_name_b}，{highlight_b}。"),
                 ("dining_copy", "就餐区干净，上菜也快。"),
                 ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "detail", "none", &["space", "dish_closeup"],
+            "space_tour", "detail", "none", &["space", "product_closeup"],
         ),
         with_meta(
             mk_copy_preset(tid, "rest_duo_curiosity", "好奇开场", "用「藏了什么招牌菜」开场，菜B用「别急还有」承接", false, 2, &[
@@ -4113,7 +4196,7 @@ pub fn rest_space_tour_duo_presets_seed() -> Vec<CopyPreset> {
                 ("price_pitch", "{price_info}，明码标价。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "curiosity", "none", &["space", "dish_closeup"],
+            "space_tour", "curiosity", "none", &["space", "product_closeup"],
         ),
     ]
 }
@@ -4127,29 +4210,29 @@ pub fn rest_dish_montage_presets_seed() -> Vec<CopyPreset> {
     vec![
         with_meta(
             mk_copy_preset(tid, "rest_montage_detail", "细节开场·默认", "进店直奔锅气，三道菜一菜一句（默认）", true, 1, &[
-                ("visit_hook", "这家{product_name}，进去看看。"),
+                ("visit_hook", "这家店的{product_name}，进去看看。"),
                 ("enter_narration", "进来先看明档。"),
-                ("kitchen_copy", "现炒的，锅气足。"),
+                ("kitchen_copy", "灶火正旺。"),
                 ("dish_pitch", "{product_name}，{highlight}。"),
                 ("dish_pitch_b", "还有{product_name_b}，{highlight_b}。"),
                 ("dish_pitch_c", "别错过{product_name_c}，{highlight_c}。"),
                 ("spread_copy", "一桌硬菜，看着就丰盛。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "detail", "none", &["space", "kitchen", "dish_closeup"],
+            "space_tour", "detail", "none", &["space", "product_closeup"],
         ),
         with_meta(
             mk_copy_preset(tid, "rest_montage_curiosity", "好奇开场", "用「藏了几道硬菜」开场，短句快切", false, 2, &[
                 ("visit_hook", "这家店藏了几道硬菜？"),
                 ("enter_narration", "进来先看明档。"),
-                ("kitchen_copy", "现炒的，锅气足。"),
+                ("kitchen_copy", "灶火正旺。"),
                 ("dish_pitch", "{product_name}，{highlight}。"),
                 ("dish_pitch_b", "还有{product_name_b}，{highlight_b}。"),
                 ("dish_pitch_c", "别错过{product_name_c}，{highlight_c}。"),
                 ("spread_copy", "一桌硬菜，看着就丰盛。"),
                 ("cta_copy", "想吃就{cta_type}。"),
             ]),
-            "space_tour", "curiosity", "none", &["space", "kitchen", "dish_closeup"],
+            "space_tour", "curiosity", "none", &["space", "product_closeup"],
         ),
     ]
 }
@@ -4165,7 +4248,7 @@ pub fn rest_info_explain_presets_seed() -> Vec<CopyPreset> {
                 ("dish_scene", "上桌趁热吃，搭配也简单。"),
                 ("cta_copy", "想尝就{cta_type}。"),
             ]),
-            "info_explain", "need", "none", &["dish_closeup"],
+            "info_explain", "need", "none", &["product_closeup"],
         ),
         with_meta(
             mk_copy_preset(tid, "rest_info_detail", "细节开场", "从亮点细节切入的菜品介绍", false, 2, &[
@@ -4174,7 +4257,7 @@ pub fn rest_info_explain_presets_seed() -> Vec<CopyPreset> {
                 ("dish_scene", "上桌趁热吃，搭配也简单。"),
                 ("cta_copy", "想尝就{cta_type}。"),
             ]),
-            "info_explain", "detail", "none", &["dish_closeup"],
+            "info_explain", "detail", "none", &["product_closeup"],
         ),
     ]
 }
@@ -4274,7 +4357,7 @@ pub fn t7_copy_presets_seed() -> Vec<CopyPreset> {
             ("cta_copy", "想体验的，{cta_type}就行。")]),
         mk("t7_preset_overtime", "加班反差·体验版",
            "真实体验专用：需项目体验策略=real 且绑定体验素材；无证据请用上面四套", false, 5, "scene", "real",
-           [("friend_hook", "天天加班咋不显累？"),
+           [("friend_hook", "天天加班，平常怎么打理？"),
             ("lead_reply", "下班也在用{product_name}，{care_focus}。"),
             ("product_pitch", "外出也带着它，{care_focus}。"),
             ("store_guide", "店里环境干净，顾问还会教正确用法。"),
@@ -4727,7 +4810,7 @@ mod tests {
         assert_eq!(t.segments[0].copy_fields[0].char_budget, Some(34));
 
         // v1.2.0（分镜编排层）：视觉基线 / 两章 / 契约链（含实拍段 ②③）
-        assert_eq!(t.version, "1.7.0");
+        assert_eq!(t.version, "1.8.0");
         assert!(t.visual_style.is_some() && t.narration_flow.is_some());
         assert_eq!(t.chapters.len(), 2);
         assert_eq!(t.chapters[0].key, "ch1");
@@ -5058,7 +5141,7 @@ mod tests {
         );
 
         // v1.5.0（2026-12-31 分镜编排层，对齐 T8 3.0.0 标准）：视觉基线 / 两章四镜 / 双向契约
-        assert_eq!(t.version, "1.8.0");
+        assert_eq!(t.version, "1.9.0");
         let vs = t.visual_style.as_ref().expect("T7 v1.5.0 应带视觉基线");
         assert_eq!(vs.name, "写实生活记录");
         assert!(
@@ -5133,7 +5216,7 @@ mod tests {
     #[test]
     fn test_t9_seed_orchestration() {
         let t = t9_product_intro_seed();
-        assert_eq!(t.version, "1.5.0");
+        assert_eq!(t.version, "1.6.0");
         let vs = t.visual_style.as_ref().expect("T9 v1.1.0 应带视觉基线");
         assert_eq!(vs.name, "写实产品生活展示");
         assert!(t.narration_flow.is_some());
@@ -5731,9 +5814,81 @@ mod tests {
                 blob.push_str(&c.label);
             }
             blob.push_str(seg.transition_logic.as_deref().unwrap_or(""));
+            blob.push_str(seg.continuity_out.as_deref().unwrap_or(""));
+            blob.push_str(seg.continuity_in.as_deref().unwrap_or(""));
         }
-        for word in ["膜布", "敷面膜", "上脸", "护理床"] {
+        for word in ["膜布", "敷面膜", "敷膜", "上脸", "护理床"] {
             assert!(!blob.contains(word), "T1 仍含面膜专用词 {}", word);
+        }
+        // T1 四段都应带叙事视角约束
+        assert!(
+            t.segments.iter().all(|s| s.narrative_perspective.is_some()),
+            "T1 四段应补 narrative_perspective"
+        );
+    }
+
+    /// 2026-12-31 模板集评审整改护栏：
+    /// - T9「主打卖点」选项不得命中体验声明词（否则默认 none 策略会自拦截）
+    /// - R1 ④ 花字引用的 business_name 必须已声明为事实字段
+    /// - 所有餐饮模板均声明了 title_overlay 引用的占位符字段
+    #[test]
+    fn test_template_pack_consistency_guards() {
+        let t9 = t9_product_intro_seed();
+        let care = t9
+            .segments
+            .iter()
+            .flat_map(|s| s.fact_fields.iter())
+            .find(|f| f.key == "care_focus")
+            .expect("T9 应有 care_focus 字段");
+        for opt in &care.options {
+            assert!(
+                check_copy_compliance(opt, "none").is_none(),
+                "T9 care_focus 选项「{}」会触发体验声明拦截",
+                opt
+            );
+        }
+
+        let r1 = rest_exp_ad_seed();
+        let declared: std::collections::BTreeSet<String> = r1
+            .segments
+            .iter()
+            .flat_map(|s| s.fact_fields.iter().map(|f| f.key.clone()))
+            .collect();
+        assert!(
+            declared.contains("business_name"),
+            "R1 ④ title_overlay 用了 {{business_name}}，应声明可选事实字段"
+        );
+
+        for t in [
+            rest_exp_ad_seed(),
+            rest_visit_traffic_seed(),
+            rest_space_tour_seed(),
+            rest_space_tour_duo_seed(),
+            rest_dish_montage_seed(),
+            rest_info_explain_seed(),
+        ] {
+            let facts: std::collections::BTreeSet<&str> = t
+                .segments
+                .iter()
+                .flat_map(|s| s.fact_fields.iter().map(|f| f.key.as_str()))
+                .collect();
+            for seg in &t.segments {
+                if let Some(ov) = &seg.title_overlay {
+                    for cap in regex::Regex::new(r"\{([a-zA-Z0-9_]+)\}")
+                        .unwrap()
+                        .captures_iter(&ov.text)
+                    {
+                        let k = cap.get(1).unwrap().as_str();
+                        assert!(
+                            facts.contains(k),
+                            "{} 段 {} 花字引用了未声明事实字段 {}",
+                            t.id,
+                            seg.key,
+                            k
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -5748,7 +5903,7 @@ mod tests {
     #[test]
     fn test_t8_v3_orchestration() {
         let t = t8_beauty_visit_seed();
-        assert_eq!(t.version, "3.2.0");
+        assert_eq!(t.version, "3.3.0");
         assert_eq!(t.segments.len(), 6);
         assert_eq!(t.chapters.len(), 3);
         assert!(t.visual_style.is_some(), "v3 必须带全片视觉基线");
@@ -6169,6 +6324,7 @@ mod tests {
         let banned_cta = ["到店", "咨询", "预约", "私信", "下单", "点击"];
         let cases: Vec<(ScriptTemplate, Vec<CopyPreset>)> = vec![
             (t1_product_ad_seed(), t1_copy_presets_seed()),
+            (t7_store_traffic_seed(), t7_copy_presets_seed()),
             (t8_beauty_visit_seed(), t8_beauty_copy_presets_seed()),
             (t9_product_intro_seed(), t9_copy_presets_seed()),
             (rest_exp_ad_seed(), rest_exp_ad_presets_seed()),
@@ -6202,6 +6358,7 @@ mod tests {
             let expected_presets = match t.id.as_str() {
                 "t8_beauty_visit" => 3,
                 "t1_product_ad" => 3,
+                "t7_store_traffic" => 5,
                 "rest_exp_ad" | "rest_visit_traffic" | "rest_space_tour" | "rest_space_tour_duo" | "rest_dish_montage" | "rest_info_explain" => 2,
                 _ => 3,
             };
@@ -6233,6 +6390,17 @@ mod tests {
                         panic!("{}「{}」{} 含禁词 {}：{}", t.name, p.name, k, w, v);
                     }
                     let rendered = render_copy_with_facts(v, &facts);
+                    // 非 real 台词库不得包含体验声明词（默认 none 策略下会被拦截）
+                    if p.evidence_policy != "real" {
+                        assert!(
+                            check_copy_compliance(&rendered, "none").is_none(),
+                            "{}「{}」{} 命中体验声明词：{}",
+                            t.name,
+                            p.name,
+                            k,
+                            rendered
+                        );
+                    }
                     let b = budgets.get(k.as_str()).unwrap();
                     assert!(
                         rendered.chars().count() as u32 <= *b,

@@ -13,7 +13,9 @@
     "groupCreate": "创作",
     "groupManage": "管理",
     "videoMix": "视频混剪",
-    "adWork": "广告工厂"
+    "adWork": "广告工厂",
+    "templates": "模板管理",
+    "configCenter": "配置中心"
   },
   "script": {
     "title": "文案设置",
@@ -749,6 +751,8 @@
   "adWork": {
     "subtitle": "按剧本结构采集素材，自动合成产品广告",
     "collectSubtitle": "按分镜槽位上传照片/视频，填写事实信息",
+    "templatesSubtitle": "管理剧本模板与行业包（内置/自定义、版本、合规与提示词）",
+    "configSubtitle": "统一管理事实字段、合规词、提示词模板、字典、样式、默认设置与审计日志",
     "sampleWatch": "看样片",
     "copyAction": "复制",
     "copyConfirm": "复制为新的工作单？照片类素材（人物/场景）会带入，产品素材与文案草稿不带，事实字段预填待改。",

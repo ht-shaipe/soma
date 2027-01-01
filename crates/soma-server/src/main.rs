@@ -145,6 +145,11 @@ async fn main() -> std::io::Result<()> {
                             .route(web::post().to(soma_server::handler::adwork::upload_material)),
                     )
                     .service(
+                        web::resource("/adwork/template_extract_upload").route(
+                            web::post().to(soma_server::handler::adwork::template_extract_upload),
+                        ),
+                    )
+                    .service(
                         web::resource("/voices/clone")
                             .route(web::post().to(soma_server::handler::voice::clone_voice)),
                     )

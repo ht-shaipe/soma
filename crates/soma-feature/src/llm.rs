@@ -324,6 +324,7 @@ pub async fn generate_ad_copies(
         "",
         "none",
         conf,
+        None,
     )
     .await
 }
@@ -343,6 +344,7 @@ pub async fn generate_ad_copies_with_context(
     narration_flow: &str,
     experience_policy: &str,
     conf: &AppConfig,
+    system_prompt_template: Option<&str>,
 ) -> Result<String, SomaError> {
     let endpoint = resolve_text_model(Some(provider), conf);
     let model_name = endpoint.model.clone();
@@ -357,7 +359,12 @@ pub async fn generate_ad_copies_with_context(
         ""
     };
     let experience_note = soma_core::workorder::experience_policy_note(experience_policy);
-    let sys_msg = format!(
+    let sys_msg = match system_prompt_template {
+        Some(tpl) if !tpl.trim().is_empty() => tpl
+            .replace("{chapter_rules}", chapter_rules)
+            .replace("{experience_note}", experience_note)
+            .replace("{forbidden_note}", forbidden_note),
+        _ => format!(
         // 2026-12-31 拼接感整改第一步：任务定义从「每段一句独立卖点」改为「连贯叙述按段切分」，
         // 新增规则 4（承接前一段话头）；规则 5-7 原样顺延（原 4-6），合规约束一字未动。
         // 2026-12-31 M5-a §10.4：规则 4 追加章节规则（chapter_aware 时），narration_flow 进 user_msg
@@ -387,7 +394,7 @@ pub async fn generate_ad_copies_with_context(
         chapter_rules,
         experience_note,
         forbidden_note
-    );
+    )};
     let user_msg = format!(
         "事实字段：{}{}\n分段与字数预算：{}{}",
         facts_json,
@@ -1710,6 +1717,95 @@ pub async fn analyze_video_content(
     let body_value = serde_json_to_tube_value(&body);
     let result = chat_with_retry(&*llm, &body_value, 3, "视频内容分析").await?;
 
+    let content = extract_content_from_response(&result)?;
+    Ok(clean_llm_output(&content))
+}
+
+/// 根据参考视频的内容分析 + 带时间轴原声转写，拆解出可复用剧本模板 + 台词库
+///
+/// 输出严格 JSON（不含代码围栏），结构对齐 ScriptTemplate + CopyPreset：
+/// 模板段、素材槽位、事实字段、文案字段、提示词、章节/视觉基线、逐段台词。
+pub async fn extract_ad_template_from_video(
+    provider: &str,
+    analysis: &str,
+    transcript_timeline: Option<&str>,
+    duration_secs: f64,
+    industry_hint: Option<&str>,
+    conf: &AppConfig,
+) -> Result<String, SomaError> {
+    let endpoint = resolve_text_model(Some(provider), conf);
+    let model_name = endpoint.model.clone();
+    let llm = create_llm_endpoint(&endpoint);
+
+    let sys_msg = r#"你是短视频剧本结构拆解专家。根据参考视频的画面分析、原声转写和总时长，拆解出一个可被复用生产的「剧本模板」和「台词库」。
+
+只输出一个 JSON 对象，不要代码围栏、不要解释。输出必须精简，总长度尽量控制在 1800 字以内。结构：
+{
+  "name": "模板名称（简短说明片型和场景）",
+  "industry": "美肤/餐饮/其他",
+  "narration_flow": "整片连续叙述要求（可选，<=60字）",
+  "chapters": [{"key":"ch1","title":"第一章 · ...","goal":"叙事目标（<=30字）"}],
+  "segments": [
+    {
+      "key": "segment_key",
+      "title": "① 段标题",
+      "seg_type": "ai_host | live | narration_over_live",
+      "target_duration_secs": 4.0,
+      "chapter_key": "ch1",
+      "shot_no": 1,
+      "material_slots": [{"code":"H1","kind":"photo | video","label":"槽位名称（简短）"}],
+      "fact_fields": [{"key":"product_name","label":"展示标签","field_type":"text | choice","required":true,"options":[]}],
+      "copy_fields": [{"key":"hook","label":"开场口播","char_budget":18}],
+      "prompt_template": "AI 段画面提示词（<=80字，[@图1] 引用槽位，{copy_key} 引用台词）；实拍段填 null",
+      "narrative_perspective": "本段叙事视角/口吻（<=40字）",
+      "tts_copy_key": "旁白段引用 copy key，可 null",
+      "continuity_in": "承接上一镜画面（首镜 null，<=20字）",
+      "continuity_out": "本镜结束定格（<=20字）",
+      "title_overlay": {"text":"花字文本","style":"title_yellow | title_sticker | price_big"}
+    }
+  ],
+  "copy_preset": {
+    "name": "原片拆解·默认",
+    "evidence_policy": "none | real",
+    "values": {"hook": "台词文本"}
+  }
+}
+
+拆解要求（务必精简，避免长篇描述）：
+1. 段划分跟随原片叙事节奏与镜头切换：时长之和接近参考视频总时长，每段 2~8 秒；转场/换场景/换动作才切镜，最多 8 段。
+2. 每段至少 1 个 copy_fields（key 全模板唯一）；copy_preset.values 必须覆盖全部 copy key，台词贴近原片口播，单句不超过 char_budget。
+3. material_slots 每段 1~3 个即可（人物/产品/门店/菜品/视频参考）；不要写 rules。
+4. fact_fields 只声明本模板需填写的关键信息（product_name/highlight/price_info/business_name/cta_type 等），每段最多 2 个。
+5. 区分 AI 段（ai_host）与实拍/旁白段（live / narration_over_live）；不要求难以拍摄的素材。
+6. 合规：不编造功效/价格/资质，不用绝对化/疗效词；默认不写第一人称体验声明（evidence_policy=none），确需才标 real。
+7. 不要输出 visual_style/transition_logic/shot_transition/camera_motion/narration_goal，这些由系统补默认。"#;
+
+    let industry_line = industry_hint
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("指定行业：{}\n", s.trim()))
+        .unwrap_or_default();
+    let transcript_block = transcript_timeline
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| format!("\n\n带时间轴原声转写：\n{}", s))
+        .unwrap_or_else(|| "\n\n未取得原声转写，请主要依据画面分析推断台词结构。".to_string());
+
+    let user_msg = format!(
+        "参考视频总时长：{:.2} 秒\n{}画面分析：\n{}{}",
+        duration_secs, industry_line, analysis, transcript_block
+    );
+
+    let body = serde_json::json!({
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": sys_msg},
+            {"role": "user", "content": user_msg}
+        ],
+        "temperature": 0.1,
+        "max_tokens": 8192,
+    });
+
+    let body_value = serde_json_to_tube_value(&body);
+    let result = chat_with_retry(&*llm, &body_value, 3, "视频模板拆解").await?;
     let content = extract_content_from_response(&result)?;
     Ok(clean_llm_output(&content))
 }

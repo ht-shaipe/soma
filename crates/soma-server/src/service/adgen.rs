@@ -226,7 +226,11 @@ fn generate_one(
     let prompt = if template.visual_style.is_some() {
         prompt
     } else {
-        format!("{}{}", prompt.trim_end(), REALISTIC_STYLE_SUFFIX)
+        let suffix = crate::ad_store::active_prompt_template("realistic_style_suffix")
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| REALISTIC_STYLE_SUFFIX.to_string());
+        format!("{}{}", prompt.trim_end(), suffix)
     };
 
     // 台词快照：该段 copy_fields 对应的文案值拼接（M3 合成字幕/对账用）

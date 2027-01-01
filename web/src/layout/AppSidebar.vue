@@ -21,7 +21,7 @@
           <el-icon><SwitchFilled /></el-icon>
           <span>{{ $t('nav.videoMix') }}</span>
         </router-link>
-        <router-link to="/adwork" class="nav-item" :class="{ 'is-active': isActive('/adwork') || isActive('/adwork/storyboard') || route.path.startsWith('/adwork/') }">
+        <router-link to="/adwork" class="nav-item" :class="{ 'is-active': isActive('/adwork') || isActive('/adwork/storyboard') || (route.path.startsWith('/adwork/') && !isActive('/adwork/templates') && !isActive('/adwork/config')) }">
           <el-icon><Film /></el-icon>
           <span>{{ $t('nav.adWork') }}</span>
         </router-link>
@@ -36,6 +36,14 @@
         <router-link to="/tasks" class="nav-item" :class="{ 'is-active': isActive('/tasks') }">
           <el-icon><List /></el-icon>
           <span>{{ $t('nav.tasks') }}</span>
+        </router-link>
+        <router-link to="/adwork/templates" class="nav-item" :class="{ 'is-active': isActive('/adwork/templates') }">
+          <el-icon><Collection /></el-icon>
+          <span>{{ $t('nav.templates') }}</span>
+        </router-link>
+        <router-link to="/adwork/config" class="nav-item" :class="{ 'is-active': isActive('/adwork/config') }">
+          <el-icon><Operation /></el-icon>
+          <span>{{ $t('nav.configCenter') }}</span>
         </router-link>
         <router-link to="/settings" class="nav-item" :class="{ 'is-active': isActive('/settings') }">
           <el-icon><Setting /></el-icon>
@@ -56,7 +64,7 @@
 
 <script setup lang="ts">
 import { useRoute } from 'vue-router'
-import { VideoCamera, List, Setting, QuestionFilled, Picture, Suitcase, SwitchFilled, Film } from '@element-plus/icons-vue'
+import { VideoCamera, List, Setting, QuestionFilled, Picture, Suitcase, SwitchFilled, Film, Collection, Operation } from '@element-plus/icons-vue'
 
 const route = useRoute()
 

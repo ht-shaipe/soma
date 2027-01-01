@@ -21,13 +21,12 @@ use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
     auto_clip_video_if_too_long, auto_loop_video_if_too_short, chapter_copy_budgets,
-    check_copy_compliance, check_copy_compliance_with_pack, check_readiness,
+    check_copy_compliance_with_rules, check_readiness,
     compliance_forbidden_note, count_copy_chars,
-    find_compliance_violation,
     STATUS_ACCEPTED,
     is_chapter_end, ordered_segments, normalize_group_label, render_copy_with_facts, render_prompt,
-    transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback,
-    ProjectMaterial, ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED,
+    transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, IndustryPack, MaterialSlot,
+    ProjectFeedback, ProjectMaterial, ScriptTemplate, SlotRules, SEG_SOURCE_AI, SEG_SOURCE_UPLOADED,
     SEG_STATUS_FAILED, SEG_STATUS_GENERATING, SEG_STATUS_PENDING, SEG_STATUS_READY,
     SEG_TYPE_AI_HOST, SLOT_KIND_PHOTO, SLOT_KIND_VIDEO, STATUS_COLLECTING, STATUS_DRAFT,
     STATUS_DONE, STATUS_READY, STATUS_STORYBOARDING, TRANSCODE_TO_JPEG_EXTS, VALIDATION_PASS,
@@ -108,6 +107,14 @@ fn apply_preset_to_project(
 pub async fn distribute(param: &RequestParameter) -> Result<Value> {
     match param.method.to_lowercase().as_str() {
         "template_list" => template_list().await,
+        "template_get" => template_get(param).await,
+        "template_save" => template_save(param).await,
+        "template_delete" => template_delete(param).await,
+        "industry_pack_list" => industry_pack_list().await,
+        "industry_pack_get" => industry_pack_get(param).await,
+        "industry_pack_save" => industry_pack_save(param).await,
+        "industry_pack_delete" => industry_pack_delete(param).await,
+        "template_extract_from_video" => template_extract_from_video(param).await,
         "project_create" => project_create(param).await,
         "project_list" => project_list().await,
         "project_get" => project_get(param).await,
@@ -145,13 +152,510 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
     }
 }
 
-/// 内置模板列表
+/// 模板/行业包 JSON 合并治理元数据（origin/edited），前端管理页用
+fn merge_meta<T: serde::Serialize>(data: &T, meta: &ad_store::ManagedMeta) -> serde_json::Value {
+    let mut v = serde_json::to_value(data).unwrap_or(serde_json::Value::Null);
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "origin".to_string(),
+            serde_json::Value::String(meta.origin.clone()),
+        );
+        obj.insert("edited".to_string(), serde_json::Value::Bool(meta.edited));
+    }
+    v
+}
+
+fn valid_entity_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_alphanumeric())
+            .unwrap_or(false)
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
+}
+
+/// 校验模板结构（后台保存前的硬规则，避免把坏模板写进库）
+fn validate_template(t: &ScriptTemplate) -> std::result::Result<(), String> {
+    if !valid_entity_id(&t.id) {
+        return Err("模板 id 只能是小写字母/数字/下划线/连字符，且以字母或数字开头（≤64 字符）".into());
+    }
+    if t.name.trim().is_empty() {
+        return Err("请填写模板名称".into());
+    }
+    if t.version.trim().is_empty() {
+        return Err("请填写模板版本号".into());
+    }
+    if t.industry.trim().is_empty() {
+        return Err("请填写所属行业".into());
+    }
+    if t.status != "enabled" && t.status != "disabled" {
+        return Err("模板状态只能是 enabled 或 disabled".into());
+    }
+    if t.segments.is_empty() {
+        return Err("模板至少需要 1 个分镜段".into());
+    }
+    let chapter_keys: std::collections::BTreeSet<&str> =
+        t.chapters.iter().map(|c| c.key.as_str()).collect();
+    if chapter_keys.len() != t.chapters.len() || chapter_keys.iter().any(|k| k.trim().is_empty()) {
+        return Err("章节 key 不能为空且不能重复".into());
+    }
+    let mut seg_keys = std::collections::BTreeSet::new();
+    for seg in &t.segments {
+        if seg.key.trim().is_empty() {
+            return Err("分镜段 key 不能为空".into());
+        }
+        if !seg_keys.insert(seg.key.as_str()) {
+            return Err(format!("分镜段 key 重复: {}", seg.key));
+        }
+        if seg.seg_type != SEG_TYPE_AI_HOST
+            && seg.seg_type != "live"
+            && seg.seg_type != "narration_over_live"
+        {
+            return Err(format!(
+                "分镜段 {} 的 seg_type 非法: {}（只能是 ai_host/live/narration_over_live）",
+                seg.key, seg.seg_type
+            ));
+        }
+        if !seg.target_duration_secs.is_finite() || seg.target_duration_secs <= 0.0 {
+            return Err(format!("分镜段 {} 时长必须大于 0", seg.key));
+        }
+        let mut slot_codes = std::collections::BTreeSet::new();
+        for slot in &seg.material_slots {
+            if slot.code.trim().is_empty() {
+                return Err(format!("分镜段 {} 存在空槽位 code", seg.key));
+            }
+            if !slot_codes.insert(slot.code.as_str()) {
+                return Err(format!("分镜段 {} 槽位 code 重复: {}", seg.key, slot.code));
+            }
+            if slot.kind != SLOT_KIND_PHOTO && slot.kind != SLOT_KIND_VIDEO {
+                return Err(format!(
+                    "分镜段 {} 槽位 {} 的 kind 非法: {}",
+                    seg.key, slot.code, slot.kind
+                ));
+            }
+        }
+        let mut fact_keys = std::collections::BTreeSet::new();
+        for f in &seg.fact_fields {
+            if f.key.trim().is_empty() {
+                return Err(format!("分镜段 {} 存在空事实字段 key", seg.key));
+            }
+            if !fact_keys.insert(f.key.as_str()) {
+                return Err(format!("分镜段 {} 事实字段 key 重复: {}", seg.key, f.key));
+            }
+        }
+        let mut copy_keys = std::collections::BTreeSet::new();
+        for c in &seg.copy_fields {
+            if c.key.trim().is_empty() {
+                return Err(format!("分镜段 {} 存在空文案字段 key", seg.key));
+            }
+            if !copy_keys.insert(c.key.as_str()) {
+                return Err(format!("分镜段 {} 文案字段 key 重复: {}", seg.key, c.key));
+            }
+        }
+        if let Some(ck) = &seg.chapter_key {
+            if !chapter_keys.contains(ck.as_str()) {
+                return Err(format!(
+                    "分镜段 {} 引用了不存在的章节 {}",
+                    seg.key, ck
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// 校验行业包结构
+fn validate_industry_pack(p: &IndustryPack) -> std::result::Result<(), String> {
+    if !valid_entity_id(&p.id) {
+        return Err("行业包 id 只能是小写字母/数字/下划线/连字符，且以字母或数字开头（≤64 字符）".into());
+    }
+    if p.name.trim().is_empty() {
+        return Err("请填写行业包名称".into());
+    }
+    if p.industry.trim().is_empty() {
+        return Err("请填写行业名".into());
+    }
+    if p.version.trim().is_empty() {
+        return Err("请填写版本号".into());
+    }
+    if p.status != "enabled" && p.status != "disabled" {
+        return Err("行业包状态只能是 enabled 或 disabled".into());
+    }
+    let mut fact_keys = std::collections::BTreeSet::new();
+    for f in &p.fact_schema {
+        if f.key.trim().is_empty() {
+            return Err("事实字段 key 不能为空".into());
+        }
+        if !fact_keys.insert(f.key.as_str()) {
+            return Err(format!("事实字段 key 重复: {}", f.key));
+        }
+        if f.field_type != "text" && f.field_type != "choice" {
+            return Err(format!(
+                "事实字段 {} 类型非法: {}（只能是 text/choice）",
+                f.key, f.field_type
+            ));
+        }
+        if f.field_type == "choice" && f.options.is_empty() {
+            return Err(format!("选择题字段 {} 至少需要 1 个选项", f.key));
+        }
+    }
+    Ok(())
+}
+
+/// 模板列表（含内置/自定义与修改标记）
 async fn template_list() -> Result<Value> {
-    let templates = ad_store::with_ad_store(|s| s.list_templates()).map_err(|e| error!("{}", e))?;
+    let list = ad_store::with_ad_store(|s| s.list_templates_with_meta())
+        .map_err(|e| error!("{}", e))?;
+    let merged: Vec<serde_json::Value> = list
+        .iter()
+        .map(|mt| merge_meta(&mt.template, &mt.meta))
+        .collect();
     Ok(value!({
-        "list": templates.iter().map(|t| jv(t)).collect::<Vec<Value>>(),
-        "total": templates.len(),
+        "list": merged.iter().map(|v| v.to_value()).collect::<Vec<Value>>(),
+        "total": merged.len(),
     }))
+}
+
+/// 模板详情（后台编辑回显，含治理元数据）
+async fn template_get(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let mt = ad_store::with_ad_store(|s| s.get_template_with_meta(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("模板 {} 不存在", id))?;
+    Ok(merge_meta(&mt.template, &mt.meta).to_value())
+}
+
+/// 保存模板（create=true 时不覆盖同 id；编辑内置模板会标记 edited，代码后续播种不再覆盖）
+async fn template_save(param: &RequestParameter) -> Result<Value> {
+    let raw: serde_json::Value = serde_json::from_str(&param.value.to_string())
+        .map_err(|e| error!("参数格式错误：{}", e))?;
+    let create = raw
+        .get("create")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let template: ScriptTemplate = serde_json::from_value(raw)
+        .map_err(|e| error!("模板数据不合法：{}", e))?;
+    validate_template(&template).map_err(|e| error!("{}", e))?;
+    let existing = ad_store::with_ad_store(|s| s.get_template_with_meta(&template.id))
+        .map_err(|e| error!("{}", e))?;
+    if create && existing.is_some() {
+        return Err(error!("模板 id {} 已存在，请换一个 id", template.id));
+    }
+    if !create && existing.is_none() {
+        return Err(error!("模板 {} 不存在", template.id));
+    }
+    let actor = param.value.get_def_string("operator", "admin");
+    ad_store::with_ad_store(|s| s.save_template(&template)).map_err(|e| error!("{}", e))?;
+    let _ = ad_store::with_ad_store(|s| {
+        s.insert_audit(
+            &actor,
+            if create { "create" } else { "save" },
+            "ad_templates",
+            &template.id,
+            existing
+                .as_ref()
+                .map(|m| serde_json::to_value(&m.template).unwrap_or(serde_json::Value::Null))
+                .as_ref(),
+            Some(&serde_json::to_value(&template).unwrap_or(serde_json::Value::Null)),
+        )
+    });
+    let mt = ad_store::with_ad_store(|s| s.get_template_with_meta(&template.id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("模板保存后读取失败"))?;
+    Ok(merge_meta(&mt.template, &mt.meta).to_value())
+}
+
+/// 删除模板（仅自定义模板可删；内置模板改停用）
+async fn template_delete(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let ok =
+        ad_store::with_ad_store(|s| s.delete_template(&id)).map_err(|e| error!("{}", e))?;
+    Ok(value!({ "ok": ok }))
+}
+
+fn persist_extracted_template(
+    result: crate::service::template_extract::ExtractResult,
+    actor: &str,
+) -> Result<Value> {
+    validate_template(&result.template).map_err(|e| error!("生成的模板未通过校验：{}", e))?;
+    let template = result.template.clone();
+    ad_store::with_ad_store(|s| s.save_template(&template)).map_err(|e| error!("{}", e))?;
+    let mut saved_preset: Option<CopyPreset> = None;
+    if let Some(preset) = result.copy_preset {
+        match ad_store::with_ad_store(|s| s.save_copy_preset(&preset)) {
+            Ok(p) => saved_preset = Some(p),
+            Err(e) => log::warn!("复刻模板台词库保存失败: {}", e),
+        }
+    }
+    let _ = ad_store::with_ad_store(|s| {
+        s.insert_audit(
+            actor,
+            "create",
+            "ad_templates",
+            &template.id,
+            None,
+            Some(&serde_json::to_value(&template).unwrap_or(serde_json::Value::Null)),
+        )
+    });
+    if let Some(p) = &saved_preset {
+        let _ = ad_store::with_ad_store(|s| {
+            s.insert_audit(
+                actor,
+                "create",
+                "ad_copy_presets",
+                &p.id,
+                None,
+                Some(&serde_json::to_value(p).unwrap_or(serde_json::Value::Null)),
+            )
+        });
+    }
+    let payload = serde_json::json!({
+        "template": template,
+        "copy_preset": saved_preset,
+        "analysis": result.analysis,
+        "transcript": result.transcript,
+        "duration_secs": result.duration_secs,
+        "warnings": result.warnings,
+    });
+    Ok(payload.to_value())
+}
+
+/// 参考视频复刻模板（URL / 本地路径）
+///
+/// 参数：url 或 video_path（二选一）、industry?、name?、activate?（默认 true）、proxy?
+async fn template_extract_from_video(param: &RequestParameter) -> Result<Value> {
+    let url = param.value.get_def_string("url", "");
+    let video_path = param.value.get_def_string("video_path", "");
+    if url.trim().is_empty() && video_path.trim().is_empty() {
+        return Err(error!("请提供 url 或 video_path"));
+    }
+    let opts = crate::service::template_extract::ExtractOptions {
+        industry: {
+            let s = param.value.get_def_string("industry", "");
+            if s.trim().is_empty() { None } else { Some(s) }
+        },
+        name: {
+            let s = param.value.get_def_string("name", "");
+            if s.trim().is_empty() { None } else { Some(s) }
+        },
+        activate: param
+            .value
+            .get("activate")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
+        proxy: {
+            let s = param.value.get_def_string("proxy", "");
+            if s.trim().is_empty() { None } else { Some(s) }
+        },
+    };
+    let actor = param.value.get_def_string("operator", "admin");
+    let mut downloaded_parent: Option<std::path::PathBuf> = None;
+    let (path, display_name) = if !url.trim().is_empty() {
+        let path = crate::service::template_extract::download_for_extract(&url, opts.proxy.as_deref())
+            .await
+            .map_err(|e| error!("{}", e))?;
+        downloaded_parent = std::path::Path::new(&path).parent().map(|p| p.to_path_buf());
+        let name = std::path::Path::new(&path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "reference".to_string());
+        (path, name)
+    } else {
+        let name = std::path::Path::new(&video_path)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "reference".to_string());
+        (video_path, name)
+    };
+    let result = crate::service::template_extract::extract_from_video_file(&path, &display_name, opts)
+        .await;
+    if let Some(dir) = downloaded_parent {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    let result = result.map_err(|e| error!("{}", e))?;
+    persist_extracted_template(result, &actor)
+}
+
+/// 参考视频复刻模板（multipart 上传视频文件）
+///
+/// 表单字段：file（必填）、industry?、name?、activate?
+pub async fn template_extract_upload(mut payload: Multipart) -> HttpResponse {
+    let mut industry = String::new();
+    let mut name = String::new();
+    let mut activate = true;
+    let mut original_name = String::new();
+    let mut file_bytes: Vec<u8> = Vec::new();
+    while let Some(Ok(mut field)) = payload.next().await {
+        let cd = field.content_disposition().cloned();
+        let field_name = cd
+            .as_ref()
+            .and_then(|c| c.get_name())
+            .unwrap_or("")
+            .to_string();
+        match field_name.as_str() {
+            "industry" => industry = read_text_field(&mut field).await,
+            "name" => name = read_text_field(&mut field).await,
+            "activate" => {
+                let v = read_text_field(&mut field).await;
+                activate = v != "false" && v != "0";
+            }
+            "file" => {
+                original_name = cd
+                    .as_ref()
+                    .and_then(|c| c.get_filename())
+                    .unwrap_or("reference.mp4")
+                    .to_string();
+                while let Some(Ok(chunk)) = field.next().await {
+                    file_bytes.extend_from_slice(&chunk);
+                    if file_bytes.len() > MAX_UPLOAD_VIDEO_BYTES {
+                        return tube_web::response::get_error(error!(
+                            "视频太大（超过 300MB 上限），请压缩后再上传"
+                        ))
+                        .unwrap_or(HttpResponse::BadRequest().finish());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if file_bytes.is_empty() {
+        return tube_web::response::get_error(error!("未接收到上传视频"))
+            .unwrap_or(HttpResponse::BadRequest().finish());
+    }
+    let conf = crate::config::Config::get();
+    let dir = std::path::Path::new(&conf.app.get_storage_path())
+        .join("adwork")
+        .join("_extract")
+        .join(format!("upload_{}", utils::get_uuid()));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        return tube_web::response::get_error(error!("创建临时目录失败：{}", e))
+            .unwrap_or(HttpResponse::InternalServerError().finish());
+    }
+    let safe_name = utils::sanitize_upload_filename(&original_name)
+        .unwrap_or_else(|_| "reference.mp4".to_string());
+    let video_path = dir.join(&safe_name);
+    if let Err(e) = std::fs::write(&video_path, &file_bytes) {
+        let _ = std::fs::remove_dir_all(&dir);
+        return tube_web::response::get_error(error!("保存上传视频失败：{}", e))
+            .unwrap_or(HttpResponse::InternalServerError().finish());
+    }
+    let display_name = std::path::Path::new(&safe_name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "reference".to_string());
+    let opts = crate::service::template_extract::ExtractOptions {
+        industry: if industry.trim().is_empty() { None } else { Some(industry) },
+        name: if name.trim().is_empty() { None } else { Some(name) },
+        activate,
+        proxy: None,
+    };
+    let result = crate::service::template_extract::extract_from_video_file(
+        video_path.to_string_lossy().as_ref(),
+        &display_name,
+        opts,
+    )
+    .await;
+    let _ = std::fs::remove_dir_all(&dir);
+    match result {
+        Ok(res) => match persist_extracted_template(res, "admin") {
+            Ok(v) => tube_web::response::get_success(&v)
+                .unwrap_or(HttpResponse::Ok().finish()),
+            Err(e) => tube_web::response::get_error(e)
+                .unwrap_or(HttpResponse::InternalServerError().finish()),
+        },
+        Err(e) => tube_web::response::get_error(error!("{}", e))
+            .unwrap_or(HttpResponse::BadRequest().finish()),
+    }
+}
+
+/// 行业包列表（含治理元数据）
+async fn industry_pack_list() -> Result<Value> {
+    let list = ad_store::with_ad_store(|s| s.list_industry_packs_with_meta())
+        .map_err(|e| error!("{}", e))?;
+    let merged: Vec<serde_json::Value> = list
+        .iter()
+        .map(|mp| merge_meta(&mp.pack, &mp.meta))
+        .collect();
+    Ok(value!({
+        "list": merged.iter().map(|v| v.to_value()).collect::<Vec<Value>>(),
+        "total": merged.len(),
+    }))
+}
+
+/// 行业包详情
+async fn industry_pack_get(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let mp = ad_store::with_ad_store(|s| s.get_industry_pack_with_meta(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("行业包 {} 不存在", id))?;
+    Ok(merge_meta(&mp.pack, &mp.meta).to_value())
+}
+
+/// 保存行业包（create=true 时不覆盖同 id）
+async fn industry_pack_save(param: &RequestParameter) -> Result<Value> {
+    let raw: serde_json::Value = serde_json::from_str(&param.value.to_string())
+        .map_err(|e| error!("参数格式错误：{}", e))?;
+    let create = raw
+        .get("create")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let pack: IndustryPack =
+        serde_json::from_value(raw).map_err(|e| error!("行业包数据不合法：{}", e))?;
+    validate_industry_pack(&pack).map_err(|e| error!("{}", e))?;
+    let existing = ad_store::with_ad_store(|s| s.get_industry_pack_with_meta(&pack.id))
+        .map_err(|e| error!("{}", e))?;
+    if create && existing.is_some() {
+        return Err(error!("行业包 id {} 已存在，请换一个 id", pack.id));
+    }
+    if !create && existing.is_none() {
+        return Err(error!("行业包 {} 不存在", pack.id));
+    }
+    let actor = param.value.get_def_string("operator", "admin");
+    ad_store::with_ad_store(|s| s.save_industry_pack(&pack)).map_err(|e| error!("{}", e))?;
+    let _ = ad_store::with_ad_store(|s| {
+        s.insert_audit(
+            &actor,
+            if create { "create" } else { "save" },
+            "ad_industry_packs",
+            &pack.id,
+            existing
+                .as_ref()
+                .map(|m| serde_json::to_value(&m.pack).unwrap_or(serde_json::Value::Null))
+                .as_ref(),
+            Some(&serde_json::to_value(&pack).unwrap_or(serde_json::Value::Null)),
+        )
+    });
+    let mp = ad_store::with_ad_store(|s| s.get_industry_pack_with_meta(&pack.id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("行业包保存后读取失败"))?;
+    Ok(merge_meta(&mp.pack, &mp.meta).to_value())
+}
+
+/// 删除行业包（仅自定义且未被任何模板行业引用时可删）
+async fn industry_pack_delete(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("id", "");
+    let pack = ad_store::with_ad_store(|s| s.get_industry_pack(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("行业包 {} 不存在", id))?;
+    let templates = ad_store::with_ad_store(|s| s.list_templates())
+        .map_err(|e| error!("{}", e))?;
+    let used = templates
+        .iter()
+        .filter(|t| t.industry == pack.industry)
+        .count();
+    if used > 0 {
+        return Err(error!(
+            "行业「{}」正被 {} 个模板使用，请先调整这些模板的行业或停用行业包",
+            pack.industry, used
+        ));
+    }
+    let ok = ad_store::with_ad_store(|s| s.delete_industry_pack(&id))
+        .map_err(|e| error!("{}", e))?;
+    Ok(value!({ "ok": ok }))
 }
 
 /// 选模板新建工作单（v3 支持复制历史单：事实字段预填 + 照片类素材引用带入）
@@ -319,15 +823,25 @@ fn effective_industry_pack(
         .or_else(|| ad_store::pack_for_template(template).ok().flatten())
 }
 
+/// 生效合规词表：DB 全局规则 + 行业包增量（长期配置中心入口）
+fn effective_compliance(
+    project: &AdProject,
+    template: &ScriptTemplate,
+) -> (Vec<String>, Vec<String>) {
+    let pack = effective_industry_pack(project, template);
+    ad_store::effective_compliance_rules(pack.as_ref())
+}
+
 fn compliance_alert_count(
     project: &AdProject,
     template: &ScriptTemplate,
     material_count_with_evidence: Option<bool>,
 ) -> usize {
     let policy = project.effective_experience_policy();
-    let pack = effective_industry_pack(project, template);
-    let pack_ref = pack.as_ref();
-    let check = |text: &str| check_copy_compliance_with_pack(text, policy, pack_ref);
+    let (blocked_rules, evidence_rules) = effective_compliance(project, template);
+    let check = |text: &str| {
+        check_copy_compliance_with_rules(text, policy, &blocked_rules, &evidence_rules)
+    };
     let mut n = 0usize;
     if policy == "real"
         && project.experience_evidence_material_ids.is_empty()
@@ -439,8 +953,12 @@ async fn project_update_facts(param: &RequestParameter) -> Result<Value> {
                 // 清空即解除人工保护，允许草稿重新生成
                 project.copy_meta.remove(&k);
             } else {
-                // v1.4.13（2026-12-29 台词库评审）：手改台词也要过合规禁词——美肤类不得写功效承诺/因果断言
-                if let Some(w) = find_compliance_violation(&v) {
+                // v1.4.13（2026-12-29 台词库评审）：手改台词也要过合规禁词
+                let (blocked_words, _) = ad_store::effective_compliance_rules(None);
+                if let Some(w) = blocked_words
+                    .iter()
+                    .find(|w| !w.trim().is_empty() && v.contains(w.as_str()))
+                {
                     return Err(error!(
                         "台词含违规用语「{}」，请改为体验式描述后再保存（如「最近在用…」）",
                         w
@@ -1316,7 +1834,18 @@ async fn try_generate_copies(
     experience_policy: &str,
     conf: &crate::config::Config,
 ) -> Option<BTreeMap<String, String>> {
-    let note = compliance_forbidden_note();
+    let (blocked_words, _) = ad_store::effective_compliance_rules(None);
+    let note = if blocked_words.is_empty() {
+        compliance_forbidden_note()
+    } else {
+        format!(
+            "；另外文案严禁出现这些词：{}（改为体验式描述，如「洗完水润不紧绷」）",
+            blocked_words.join("、")
+        )
+    };
+    let system_prompt_template = ad_store::active_prompt_template("copy_generate")
+        .ok()
+        .flatten();
     let raw = match soma_feature::llm::generate_ad_copies_with_context(
         provider,
         facts_json,
@@ -1327,6 +1856,7 @@ async fn try_generate_copies(
         narration_flow,
         experience_policy,
         &conf.app,
+        system_prompt_template.as_deref(),
     )
     .await
     {
@@ -1399,7 +1929,8 @@ async fn copy_preset_save(param: &RequestParameter) -> Result<Value> {
     if name.is_empty() {
         return Err(error!("请填写台词库名称"));
     }
-    let existing = if id.is_empty() {
+    let was_create = id.is_empty();
+    let existing = if was_create {
         None
     } else {
         ad_store::with_ad_store(|s| s.get_copy_preset(&id)).map_err(|e| error!("{}", e))?
@@ -1428,14 +1959,18 @@ async fn copy_preset_save(param: &RequestParameter) -> Result<Value> {
     if clean_values.is_empty() {
         return Err(error!("请至少填写一句台词"));
     }
-    // v1.4.13（2026-12-29 台词库评审）：台词库保存也要过合规禁词，防止后台把功效承诺写进台词库
-    for (k, v) in &clean_values {
-        if let Some(w) = find_compliance_violation(v) {
-            return Err(error!(
-                "字段 {} 含违规用语「{}」，请改为体验式描述后再保存",
-                k, w
-            ));
-        }
+    // v1.4.13（2026-12-29 台词库评审）：台词库保存也要过合规禁词
+    let (blocked_words, _) = ad_store::effective_compliance_rules(None);
+    if let Some((k, w)) = clean_values.iter().find_map(|(k, v)| {
+        blocked_words
+            .iter()
+            .find(|w| !w.trim().is_empty() && v.contains(w.as_str()))
+            .map(|w| (k.as_str(), w.as_str()))
+    }) {
+        return Err(error!(
+            "字段 {} 含违规用语「{}」，请改为体验式描述后再保存",
+            k, w
+        ));
     }
     let preset = CopyPreset {
         id: if id.is_empty() {
@@ -1480,11 +2015,28 @@ async fn copy_preset_save(param: &RequestParameter) -> Result<Value> {
                     .collect()
             })
             .unwrap_or_default(),
-        created_at: existing.map(|p| p.created_at).unwrap_or_default(),
+        created_at: existing
+            .as_ref()
+            .map(|p| p.created_at.clone())
+            .unwrap_or_default(),
         updated_at: String::new(),
     };
+    let actor = param.value.get_def_string("operator", "admin");
     let saved =
         ad_store::with_ad_store(|s| s.save_copy_preset(&preset)).map_err(|e| error!("{}", e))?;
+    let _ = ad_store::with_ad_store(|s| {
+        s.insert_audit(
+            &actor,
+            if was_create { "create" } else { "save" },
+            "ad_copy_presets",
+            &saved.id,
+            existing
+                .as_ref()
+                .map(|p| serde_json::to_value(p).unwrap_or(serde_json::Value::Null))
+                .as_ref(),
+            Some(&serde_json::to_value(&saved).unwrap_or(serde_json::Value::Null)),
+        )
+    });
     Ok(value!(jv(&saved)))
 }
 
@@ -1606,7 +2158,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let conf = crate::config::Config::get();
     let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
     let experience_policy = project.effective_experience_policy().to_string();
-    let pack = effective_industry_pack(&project, &template);
+    let (blocked_rules, evidence_rules) = effective_compliance(&project, &template);
     let facts_json =
         serde_json::to_string(&project.fact_values).unwrap_or_else(|_| "{}".to_string());
     let segments_json = serde_json::to_string(
@@ -1816,7 +2368,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
             continue;
         }
         // 合规双保险（P0 分级）：blocked 命中直接跳过；evidence_required 在当前策略下也跳过
-        if let Some(hit) = check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref()) {
+        if let Some(hit) = check_copy_compliance_with_rules(&text, &experience_policy, &blocked_rules, &evidence_rules) {
             let msg = match hit.level {
                 soma_core::workorder::ComplianceLevel::Blocked => format!(
                     "「{}」生成结果含禁用词「{}」，已跳过未保存（可重试或手改）",
@@ -1962,7 +2514,7 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
     let mut blockers: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let experience_policy = project.effective_experience_policy().to_string();
-    let pack = effective_industry_pack(&project, &template);
+    let (blocked_rules, evidence_rules) = effective_compliance(&project, &template);
     // P0：体验策略与证据（real 必须有可用视频素材）
     if experience_policy == "real" {
         if project.experience_evidence_material_ids.is_empty() {
@@ -2014,7 +2566,7 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             }
             // P0：体验声明/合规检查（unknown 存量单只提醒，其余策略开始合成会被拦截）
             if let Some(hit) =
-                check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
+                check_copy_compliance_with_rules(&text, &experience_policy, &blocked_rules, &evidence_rules)
             {
                 let msg = match hit.level {
                     soma_core::workorder::ComplianceLevel::Blocked => format!(
@@ -2057,7 +2609,7 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
                 title_text = title_text.replace(&format!("{{{}}}", k), v);
             }
             if let Some(hit) =
-                check_copy_compliance_with_pack(&title_text, &experience_policy, pack.as_ref())
+                check_copy_compliance_with_rules(&title_text, &experience_policy, &blocked_rules, &evidence_rules)
             {
                 let msg = format!(
                     "段「{}」花字「{}」命中{}「{}」",
@@ -2264,7 +2816,7 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         }
         // 体验句不应配空镜/无人段（real 策略下）
         if experience_policy == "real"
-            && check_copy_compliance_with_pack(&text, "none", pack.as_ref()).is_some()
+            && check_copy_compliance_with_rules(&text, "none", &blocked_rules, &evidence_rules).is_some()
             && !person_hint(seg)
         {
             warnings.push(format!(
@@ -2604,7 +3156,7 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
     let conf = crate::config::Config::get();
     let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
     let experience_policy = project.effective_experience_policy().to_string();
-    let pack = effective_industry_pack(&project, &template);
+    let (blocked_rules, evidence_rules) = effective_compliance(&project, &template);
     let has_chapters = !template.chapters.is_empty();
 
     struct FixTarget {
@@ -2640,8 +3192,13 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
             let hard_limit =
                 (budget as f64 * adrender::COPY_HARD_LIMIT).floor() as usize;
             let compliance_hit = experience_policy != "unknown"
-                && check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
-                    .is_some();
+                && check_copy_compliance_with_rules(
+                    &text,
+                    &experience_policy,
+                    &blocked_rules,
+                    &evidence_rules,
+                )
+                .is_some();
             if count_copy_chars(&text) > hard_limit || compliance_hit {
                 targets.push(FixTarget {
                     key: cf.key.clone(),
@@ -2750,9 +3307,12 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
             Some(t) if !t.trim().is_empty() => t.trim().to_string(),
             _ => continue,
         };
-        if let Some(hit) =
-            check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
-        {
+        if let Some(hit) = check_copy_compliance_with_rules(
+            &text,
+            &experience_policy,
+            &blocked_rules,
+            &evidence_rules,
+        ) {
             notes.push(format!(
                 "「{}」自动重生成仍含{}「{}」，已跳过",
                 t.label,

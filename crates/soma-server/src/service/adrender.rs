@@ -423,6 +423,7 @@ fn build_plan(
         .pack_snapshot
         .clone()
         .or_else(|| crate::ad_store::pack_for_template(&template).ok().flatten());
+    let (blocked_rules, evidence_rules) = crate::ad_store::effective_compliance_rules(pack.as_ref());
     if policy == "real" {
         if project.experience_evidence_material_ids.is_empty() {
             blockers.push("体验策略为「有真实体验」，请先绑定体验素材".to_string());
@@ -583,10 +584,11 @@ fn build_plan(
                     ));
                 }
                 // P0：体验声明/合规（unknown 存量单只警告；其余策略拦截）
-                if let Some(hit) = soma_core::workorder::check_copy_compliance_with_pack(
+                if let Some(hit) = soma_core::workorder::check_copy_compliance_with_rules(
                     &text,
                     &policy,
-                    pack.as_ref(),
+                    &blocked_rules,
+                    &evidence_rules,
                 ) {
                     let msg = match hit.level {
                         soma_core::workorder::ComplianceLevel::Blocked => format!(
@@ -695,10 +697,11 @@ fn build_plan(
         };
         // P0：花字/标题同样校验（此前只校验口播）
         for cue in &title_overlays {
-            if let Some(hit) = soma_core::workorder::check_copy_compliance_with_pack(
+            if let Some(hit) = soma_core::workorder::check_copy_compliance_with_rules(
                 &cue.text,
                 &policy,
-                pack.as_ref(),
+                &blocked_rules,
+                &evidence_rules,
             ) {
                 let msg = format!(
                     "段「{}」花字「{}」命中{}「{}」",
