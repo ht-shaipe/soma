@@ -90,7 +90,7 @@ fn normalize_template_root(
         .map(str::to_string)
         .or_else(|| opt_str(root, "industry"))
         .unwrap_or_else(|| "美肤".to_string());
-    out.insert("industry".into(), serde_json::json!(industry));
+    out.insert("industry".into(), serde_json::json!(industry.clone()));
     if let Some(nf) = opt_str(root, "narration_flow") {
         out.insert("narration_flow".into(), serde_json::json!(nf));
     }
@@ -353,8 +353,302 @@ fn normalize_template_root(
         }
         segments.push(item);
     }
+    let mut segments = segments;
+    normalize_fact_fields(&mut segments, &industry);
+    normalize_segment_behavior(&mut segments);
     out.insert("segments".into(), serde_json::Value::Array(segments));
     serde_json::Value::Object(out)
+}
+
+fn suffix_fact_key(base: &str, idx: usize) -> String {
+    if idx <= 25 && idx >= 1 {
+        let ch = (b'b' + (idx as u8 - 1)) as char;
+        format!("{}_{}", base, ch)
+    } else {
+        format!("{}_{}", base, idx + 1)
+    }
+}
+
+/// 事实字段全局规范化：
+/// - 同 key 同 label 合并（required/选项取并集）
+/// - 同 key 但 label 不同（如不同段各自的价格/卖点）自动拆成 price_info_b / price_info_c，避免全局事实互相覆盖
+/// - required 只在首次出现处为 true，避免同 key 多次报缺
+/// - cta_type 选项对齐行业包标准选项
+fn normalize_fact_fields(segments: &mut Vec<serde_json::Value>, industry: &str) {
+    use std::collections::BTreeMap;
+    let cta_options: Option<Vec<String>> = soma_core::workorder::builtin_industry_packs_seed()
+        .into_iter()
+        .find(|p| p.industry == industry)
+        .and_then(|p| {
+            p.fact_schema
+                .into_iter()
+                .find(|f| f.key == "cta_type")
+                .map(|f| f.options)
+        });
+
+    let mut canonical: BTreeMap<String, serde_json::Value> = BTreeMap::new();
+    let mut key_map: Vec<Vec<String>> = Vec::new();
+    for seg in segments.iter() {
+        let facts = seg
+            .get("fact_fields")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut seg_keys = Vec::new();
+        for fv in &facts {
+            let f = as_obj(fv);
+            let base_key = get_str(&f, "key");
+            if base_key.is_empty() {
+                seg_keys.push(String::new());
+                continue;
+            }
+            let label = opt_str(&f, "label").unwrap_or_else(|| base_key.clone());
+            let mut key = base_key.clone();
+            if let Some(ex) = canonical.get(&key) {
+                let ex_label = get_str(&as_obj(ex), "label");
+                if ex_label != label {
+                    let mut idx = 1usize;
+                    loop {
+                        let cand = suffix_fact_key(&base_key, idx);
+                        match canonical.get(&cand) {
+                            Some(c) if get_str(&as_obj(c), "label") == label => {
+                                key = cand;
+                                break;
+                            }
+                            None => {
+                                key = cand;
+                                break;
+                            }
+                            _ => idx += 1,
+                        }
+                    }
+                }
+            }
+            let ft_raw = get_str(&f, "field_type");
+            let mut field_type = if ft_raw == "choice" { "choice" } else { "text" };
+            let mut options: Vec<String> = f
+                .get("options")
+                .and_then(|v| v.as_array())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(str::to_string))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if key == "cta_type" {
+                field_type = "choice";
+                if let Some(opts) = &cta_options {
+                    options = opts.clone();
+                }
+            }
+            if field_type == "choice" && options.is_empty() {
+                field_type = "text";
+            }
+            let required = f.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            if let Some(ex) = canonical.get_mut(&key) {
+                let mut obj = as_obj(ex);
+                let ex_req = obj.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
+                let mut merged_opts: Vec<String> = obj
+                    .get("options")
+                    .and_then(|v| v.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|x| x.as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if key == "cta_type" {
+                    if let Some(opts) = &cta_options {
+                        merged_opts = opts.clone();
+                    }
+                } else {
+                    for opt in options {
+                        if !merged_opts.contains(&opt) {
+                            merged_opts.push(opt);
+                        }
+                    }
+                }
+                let ft = if key == "cta_type" {
+                    "choice".to_string()
+                } else {
+                    get_str(&obj, "field_type")
+                };
+                obj.insert("required".into(), serde_json::json!(ex_req || required));
+                obj.insert("field_type".into(), serde_json::json!(ft));
+                if ft == "choice" && !merged_opts.is_empty() {
+                    obj.insert("options".into(), serde_json::json!(merged_opts));
+                }
+                canonical.insert(key.clone(), serde_json::Value::Object(obj));
+            } else {
+                let mut obj = serde_json::Map::new();
+                obj.insert("key".into(), serde_json::json!(key));
+                obj.insert("label".into(), serde_json::json!(label));
+                obj.insert("field_type".into(), serde_json::json!(field_type));
+                obj.insert("required".into(), serde_json::json!(required));
+                if field_type == "choice" && !options.is_empty() {
+                    obj.insert("options".into(), serde_json::json!(options));
+                }
+                canonical.insert(key.clone(), serde_json::Value::Object(obj));
+            }
+            seg_keys.push(key);
+        }
+        key_map.push(seg_keys);
+    }
+
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for (si, seg) in segments.iter_mut().enumerate() {
+        let first_seen_keys = &key_map[si];
+        let mut out_facts: Vec<serde_json::Value> = Vec::new();
+        let mut seen_here: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for key in first_seen_keys {
+            if key.is_empty() || !seen_here.insert(key.clone()) {
+                continue;
+            }
+            let Some(canon) = canonical.get(key) else {
+                continue;
+            };
+            let mut obj = as_obj(canon);
+            let required = obj.get("required").and_then(|v| v.as_bool()).unwrap_or(false);
+            let is_first = seen.insert(key.clone());
+            obj.insert("required".into(), serde_json::json!(is_first && required));
+            out_facts.push(serde_json::Value::Object(obj));
+        }
+        if let Some(seg_obj) = seg.as_object_mut() {
+            seg_obj.insert("fact_fields".into(), serde_json::Value::Array(out_facts));
+        }
+    }
+}
+
+fn slots_ref_text(slots: &[serde_json::Value]) -> String {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let label = get_str(&as_obj(s), "label");
+            format!("[@图{}]（{}）", i + 1, label)
+        })
+        .collect::<Vec<_>>()
+        .join("、")
+}
+
+/// 段级行为规范化：让模板在现有引擎里真的能出片
+/// - 非 AI 段（live/narration_over_live）有台词但无 tts_copy_key → 自动补第一条 copy key（走 TTS 旁白）
+/// - 无 prompt_template 的旁白/实拍段：
+///   - 有视频槽 → 去掉用不上的照片槽（照片需 prompt 才能走 AI 兜底），seg_type 归一为 live
+///   - 只有照片槽 → 转成 ai_host（照片可作参考图，TTS 覆盖音频）
+///   - 无槽位 → 补视频槽 V1
+/// - ai_host 段缺 prompt_template → 按槽位标签生成兜底提示词
+/// - ai_host 且无任何槽位 → 补一张参考照槽
+fn normalize_segment_behavior(segments: &mut Vec<serde_json::Value>) {
+    for seg in segments.iter_mut() {
+        let Some(obj) = seg.as_object_mut() else {
+            continue;
+        };
+        let seg_type = trim_empty(obj.get("seg_type").and_then(|v| v.as_str())).to_string();
+        let title = trim_empty(obj.get("title").and_then(|v| v.as_str())).to_string();
+        let copies = obj
+            .get("copy_fields")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let first_copy = copies
+            .first()
+            .map(|c| get_str(&as_obj(c), "key"))
+            .filter(|k| !k.is_empty());
+        let mut slots = obj
+            .get("material_slots")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let prompt_empty = trim_empty(
+            obj.get("prompt_template")
+                .and_then(|v| v.as_str()),
+        )
+        .is_empty();
+        let has_video = slots
+            .iter()
+            .any(|s| get_str(&as_obj(s), "kind") == "video");
+        let has_photo = slots
+            .iter()
+            .any(|s| get_str(&as_obj(s), "kind") == "photo");
+
+        if seg_type == "ai_host" {
+            if prompt_empty {
+                if !has_photo {
+                    slots.push(serde_json::json!({
+                        "code": "H1", "kind": "photo",
+                        "label": "主体/场景参考照（人物或场景正脸清晰）", "rules": {}
+                    }));
+                }
+                let tts_key = trim_empty(obj.get("tts_copy_key").and_then(|v| v.as_str())).to_string();
+                let copy_line = if tts_key.is_empty() {
+                    first_copy
+                        .as_ref()
+                        .map(|k| format!("，口播「{{{}}}」并保持口型与台词同步", k))
+                        .unwrap_or_default()
+                } else {
+                    String::new()
+                };
+                let prompt = format!(
+                    "参考画面：{}。{}围绕画面主体自然推进，保持与参考图一致，真实生活质感，画面中不要出现字幕、贴纸、水印或 UI 文字{}。",
+                    slots_ref_text(&slots),
+                    if title.is_empty() { String::new() } else { format!("{}：", title) },
+                    copy_line
+                );
+                obj.insert("prompt_template".into(), serde_json::json!(prompt));
+                obj.insert("material_slots".into(), serde_json::Value::Array(slots));
+            }
+            continue;
+        }
+
+        // 非 AI 段：有台词必须走 TTS，否则成片只有画面原声/无声而字幕在飞
+        if !copies.is_empty()
+            && trim_empty(obj.get("tts_copy_key").and_then(|v| v.as_str())).is_empty()
+        {
+            if let Some(k) = &first_copy {
+                obj.insert("tts_copy_key".into(), serde_json::json!(k));
+            }
+        }
+
+        if prompt_empty {
+            if has_video {
+                // 无提示词时照片槽无法走 AI 兜底，只会强迫多传一张；删掉照片槽
+                slots.retain(|s| get_str(&as_obj(s), "kind") == "video");
+                obj.insert("material_slots".into(), serde_json::Value::Array(slots));
+                if seg_type == "narration_over_live" {
+                    obj.insert("seg_type".into(), serde_json::json!("live"));
+                }
+            } else if has_photo {
+                // 只有照片：转成 AI 段（照片作参考图，音频由 TTS 旁白覆盖）
+                obj.insert("seg_type".into(), serde_json::json!("ai_host"));
+                let prompt = format!(
+                    "参考画面：{}。{}围绕画面主体缓慢推近展示细节，保持与参考图一致，真实生活质感，无人物正脸出镜，画面中不要出现字幕、贴纸、水印或 UI 文字。",
+                    slots_ref_text(&slots),
+                    if title.is_empty() { String::new() } else { format!("{}：", title) }
+                );
+                obj.insert("prompt_template".into(), serde_json::json!(prompt));
+                obj.insert("material_slots".into(), serde_json::Value::Array(slots));
+            } else {
+                // 既没视频也没照片：补视频槽，保持 live/改 live
+                slots.push(serde_json::json!({
+                    "code": "V1", "kind": "video",
+                    "label": "实拍视频（参考原片该镜头）", "rules": {}
+                }));
+                obj.insert("material_slots".into(), serde_json::Value::Array(slots));
+                if seg_type == "narration_over_live" {
+                    obj.insert("seg_type".into(), serde_json::json!("live"));
+                }
+            }
+        }
+    }
+}
+
+fn trim_empty(s: Option<&str>) -> &str {
+    match s {
+        Some(v) => v.trim(),
+        None => "",
+    }
 }
 
 /// 从本地视频文件提取模板与台词

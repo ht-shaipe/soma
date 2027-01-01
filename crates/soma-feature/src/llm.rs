@@ -1778,7 +1778,9 @@ pub async fn extract_ad_template_from_video(
 4. fact_fields 只声明本模板需填写的关键信息（product_name/highlight/price_info/business_name/cta_type 等），每段最多 2 个。
 5. 区分 AI 段（ai_host）与实拍/旁白段（live / narration_over_live）；不要求难以拍摄的素材。
 6. 合规：不编造功效/价格/资质，不用绝对化/疗效词；默认不写第一人称体验声明（evidence_policy=none），确需才标 real。
-7. 不要输出 visual_style/transition_logic/shot_transition/camera_motion/narration_goal，这些由系统补默认。"#;
+7. 不要输出 visual_style/transition_logic/shot_transition/camera_motion/narration_goal，这些由系统补默认。
+8. 复用参数化（重要）：copy_preset.values 与 title_overlay.text 中凡涉及原片具体的品牌名/门店名/产品名/项目名/价格数字/行动号召，必须使用 {fact_key} 占位符（如 {business_name}/{product_name}/{price_info}/{cta_type}），并在对应段 fact_fields 声明该字段；禁止写死原片具体品牌、具体价格、具体项目名。若同一模板有多项不同价格/卖点，分别用 {price_info}/{price_info_b}/{highlight}/{highlight_b} 独立 key 并在 fact_fields 声明。
+9. prompt_template 只描述画面主体、动作、光线和机位，禁止写“画面字幕/口播字幕/贴纸/花字/手机界面”等会与后期字幕冲突的内容；花字统一用 title_overlay 表达。"#;
 
     let industry_line = industry_hint
         .filter(|s| !s.trim().is_empty())
