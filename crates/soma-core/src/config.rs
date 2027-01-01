@@ -94,13 +94,17 @@ pub struct TtsRoleConfig {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ModelSection {
     /// 文本类模型：意图/脚本/旁白/解说文章/分段/字幕翻译
+    #[serde(default)]
     pub text: ModelRoleConfig,
     /// 视觉类模型：混剪关键帧内容审查（需支持图像输入）
+    #[serde(default)]
     pub vision: ModelRoleConfig,
     /// 生图模型：素材 AI 重绘（i2i 参考重绘，如火山方舟 SeedEdit）。
     /// provider 固定走 OpenAI 兼容协议（base_url 指向方舟等兼容端点）
+    #[serde(default)]
     pub image: ModelRoleConfig,
     /// TTS 配音默认
+    #[serde(default)]
     pub tts: TtsRoleConfig,
 }
 
