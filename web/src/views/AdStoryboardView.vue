@@ -637,12 +637,32 @@
                     >
                       {{ t('adStoryboard.approveAction') }}
                     </el-button>
+                    <!-- AI 重绘修复：可修复类拒收（分辨率/画幅）+ 照片槽 -->
+                    <el-button
+                      v-if="canEnhance(slot)"
+                      type="primary"
+                      size="small"
+                      plain
+                      :aria-label="`${slot.label} ${t('adStoryboard.enhanceAction')}`"
+                      @click="openEnhance(seg, slot)"
+                    >
+                      {{ t('adStoryboard.enhanceAction') }}
+                    </el-button>
                     <span
                       v-else-if="slot.current?.approved && slot.current.validation.status === 'warn'"
                       class="slot-approved-tag"
                     >
                       {{ t('adStoryboard.approvedTag') }}
                     </span>
+                    <!-- AI 重绘版标识 -->
+                    <el-tag
+                      v-if="slot.current?.enhanced_from"
+                      type="primary"
+                      size="small"
+                      effect="plain"
+                    >
+                      {{ t('adStoryboard.enhanceTag') }}
+                    </el-tag>
                     <!-- 未上传槽位 -->
                     <span v-if="!slot.filled" class="slot-missing">{{ t('adStoryboard.missingSlot') }}</span>
                     <el-button v-if="!slot.filled" link type="primary" size="small" @click="goCollect">
@@ -656,6 +676,62 @@
         </el-card>
       </el-timeline-item>
     </el-timeline>
+
+    <!-- 素材 AI 重绘修复：拒收素材参考重绘（2027-01-01 V1.1） -->
+    <el-dialog
+      v-model="enhanceVisible"
+      :title="`${t('adStoryboard.enhanceTitle')} · ${enhanceTarget?.label ?? ''}`"
+      width="640px"
+    >
+      <p class="enhance-intro">{{ t('adStoryboard.enhanceIntro') }}</p>
+      <div v-if="enhanceTarget" class="enhance-original">
+        <div class="enhance-orig-label">{{ t('adStoryboard.enhanceOriginal') }}</div>
+        <img
+          :src="materialFileUrl(enhanceTarget.material.file_path)"
+          :alt="enhanceTarget.label"
+          class="enhance-orig-img"
+        />
+        <div class="enhance-orig-msg">{{ enhanceTarget.material.validation.message }}</div>
+      </div>
+      <el-form-item :label="t('adStoryboard.enhanceCount')" label-width="90px">
+        <el-radio-group v-model="enhanceCount" :disabled="enhancing">
+          <el-radio-button :value="1">1</el-radio-button>
+          <el-radio-button :value="2">2</el-radio-button>
+          <el-radio-button :value="3">3</el-radio-button>
+        </el-radio-group>
+      </el-form-item>
+      <div class="enhance-run-row">
+        <el-button type="primary" :loading="enhancing" @click="doEnhance">
+          {{ enhancing ? t('adStoryboard.enhanceRunning') : t('adStoryboard.enhanceRun') }}
+        </el-button>
+      </div>
+      <div v-if="enhanceCandidates.length" class="enhance-candidates">
+        <div class="enhance-candidates-title">{{ t('adStoryboard.enhanceVersions') }}</div>
+        <div class="enhance-grid">
+          <div v-for="c in enhanceCandidates" :key="c.id" class="enhance-cell">
+            <img :src="materialFileUrl(c.file_path)" class="enhance-img" loading="lazy" />
+            <el-tag
+              :type="c.validation.status === 'reject' ? 'danger' : 'success'"
+              size="small"
+            >
+              {{ c.validation.status === 'reject' ? t('adStoryboard.enhanceRecheckBad') : t('adStoryboard.enhanceRecheckOk') }}
+            </el-tag>
+            <div v-if="c.validation.status === 'reject'" class="enhance-cell-msg">
+              {{ c.validation.message }}
+            </div>
+            <el-button
+              v-else
+              type="success"
+              size="small"
+              :loading="adoptingId === c.id"
+              @click="adoptCandidate(c)"
+            >
+              {{ t('adStoryboard.enhanceAdopt') }}
+            </el-button>
+          </div>
+        </div>
+      </div>
+    </el-dialog>
 
     <!-- 底部：文案事实异议入口 -->
     <div class="sb-footer">
@@ -811,8 +887,10 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Loading, Picture } from '@element-plus/icons-vue'
 import {
+  adoptMaterial,
   applyCopyPreset,
   approveMaterial,
+  enhanceMaterial,
   channelLabel,
   createPublish,
   generateSegment,
@@ -834,6 +912,7 @@ import {
   type AdRender,
   type AdReview,
   type CostSummary,
+  type ProjectMaterial,
   type QcReport,
   type RenderPrecheck,
   type StoryboardDetail,
@@ -1304,8 +1383,67 @@ async function approveSlot(seg: StoryboardSegmentView, slot: StoryboardSlot) {
   }
 }
 
-/** 绑定段素材：取第一个已填槽位的当前素材（storyboard_update material_id） */
-async function bindSegmentMaterial(seg: StoryboardSegmentView) {
+// ── 素材 AI 重绘（2027-01-01 V1.1）────────────────────────
+/** 槽位当前素材是否可重绘修复：拒收 + enhanceable + 照片槽 */
+function canEnhance(slot: StoryboardSlot): boolean {
+  const c = slot.current
+  return (
+    !!c && c.kind === 'photo' && c.validation.status === 'reject' && !!c.validation.enhanceable
+  )
+}
+
+const enhanceVisible = ref(false)
+const enhancing = ref(false)
+const enhanceCount = ref(1)
+const enhanceTarget = ref<{
+  segKey: string
+  slotCode: string
+  label: string
+  material: ProjectMaterial
+} | null>(null)
+const enhanceCandidates = ref<ProjectMaterial[]>([])
+const adoptingId = ref('')
+
+function openEnhance(seg: StoryboardSegmentView, slot: StoryboardSlot) {
+  const c = slot.current
+  if (!c) return
+  enhanceTarget.value = { segKey: seg.key, slotCode: slot.code, label: slot.label, material: c }
+  enhanceCount.value = 1
+  enhanceCandidates.value = []
+  enhanceVisible.value = true
+}
+
+async function doEnhance() {
+  const t0 = enhanceTarget.value
+  if (!t0 || !projectId.value) return
+  enhancing.value = true
+  try {
+    const d = await enhanceMaterial(projectId.value, t0.material.id, enhanceCount.value)
+    enhanceCandidates.value = d.candidates
+    ElMessage.success(t('adStoryboard.enhanceDone'))
+    await refreshSilent()
+  } catch (e) {
+    ElMessage.error(`${t('adStoryboard.enhanceFailed')}：${(e as Error).message}`)
+  } finally {
+    enhancing.value = false
+  }
+}
+
+async function adoptCandidate(c: ProjectMaterial) {
+  adoptingId.value = c.id
+  try {
+    await adoptMaterial(c.id)
+    ElMessage.success(t('adStoryboard.enhanceAdoptDone'))
+    enhanceVisible.value = false
+    await refreshSilent()
+  } catch (e) {
+    ElMessage.error(`${t('adStoryboard.enhanceAdoptFailed')}：${(e as Error).message}`)
+  } finally {
+    adoptingId.value = ''
+  }
+}
+
+/** 绑定段素材：取第一个已填槽位的当前素材（storyboard_update material_id） */async function bindSegmentMaterial(seg: StoryboardSegmentView) {
   const slot = seg.slots.find((s) => s.filled && s.current)
   const mid = slot?.current?.id
   if (!mid) {
@@ -2105,6 +2243,67 @@ function formatMetrics(json: string): string {
 .slot-approved-tag {
   font-size: 12px;
   color: var(--el-color-success);
+}
+
+/* 素材 AI 重绘对话框 */
+.enhance-intro {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin: 0 0 12px;
+}
+.enhance-original {
+  margin-bottom: 14px;
+}
+.enhance-orig-label {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 6px;
+}
+.enhance-orig-img {
+  max-height: 180px;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color);
+}
+.enhance-orig-msg {
+  font-size: 12px;
+  color: var(--el-color-danger);
+  margin-top: 6px;
+}
+.enhance-run-row {
+  margin: 10px 0 4px;
+}
+.enhance-candidates {
+  margin-top: 10px;
+}
+.enhance-candidates-title {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  margin-bottom: 8px;
+}
+.enhance-grid {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.enhance-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 160px;
+}
+.enhance-img {
+  width: 150px;
+  height: 200px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color);
+}
+.enhance-cell-msg {
+  font-size: 11px;
+  color: var(--el-color-danger);
+  line-height: 1.4;
+  text-align: center;
 }
 .slot-missing {
   font-size: 12px;

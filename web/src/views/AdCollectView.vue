@@ -654,7 +654,6 @@ function slotRulesText(slot: MaterialSlot): string {
   else if (slot.rules.max_duration_secs) parts.push(`时长≤${slot.rules.max_duration_secs}s`)
   for (const f of slot.rules.forbidden ?? []) {
     const map: Record<string, string> = {
-      certificates: '勿拍证照',
       seal: '勿拍公章',
       multi_person: '勿多人入镜',
       stranger_face: '勿拍陌生人正脸',

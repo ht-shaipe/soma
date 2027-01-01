@@ -370,6 +370,9 @@ pub fn extract_segment_audio(
     if seg.audio.source == AUDIO_SOURCE_TTS {
         af.push_str("loudnorm=I=-16:TP=-1.5:LRA=11,");
     }
+    // 背景杂音抑制：高通切掉低频嗡嗡/空调底噪、低通切掉高频嘶声，afftdn 自适应降噪；
+    // 对原声段（Vidu 口播/实拍原声）和 TTS 段都生效（Vidu 克隆音色可能带参考音频底噪）。
+    af.push_str("highpass=f=70,lowpass=f=10000,afftdn=nf=-32:tn=1,");
     af.push_str(&format!("volume={:.3},", volume));
     // 统一 48k 双声道，短则补静音，长则截断到段长
     af.push_str(&format!(

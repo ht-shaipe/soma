@@ -72,6 +72,9 @@ pub struct ModelRoleConfig {
     pub api_key: Option<String>,
     /// OpenAI 兼容 base_url（空 = 继承；非 openai 兼容协议的 provider 配置后不生效，走内置端点）
     pub base_url: Option<String>,
+    /// API 版本段（如方舟 "/api/v3"；空 = 默认 "/v1"。与 base_url 配合使用）
+    #[serde(default)]
+    pub api_version: Option<String>,
     /// 模型名称（空 = 继承该 provider 的既有 *_model_name）
     pub model: Option<String>,
 }
@@ -94,6 +97,9 @@ pub struct ModelSection {
     pub text: ModelRoleConfig,
     /// 视觉类模型：混剪关键帧内容审查（需支持图像输入）
     pub vision: ModelRoleConfig,
+    /// 生图模型：素材 AI 重绘（i2i 参考重绘，如火山方舟 SeedEdit）。
+    /// provider 固定走 OpenAI 兼容协议（base_url 指向方舟等兼容端点）
+    pub image: ModelRoleConfig,
     /// TTS 配音默认
     pub tts: TtsRoleConfig,
 }
@@ -400,6 +406,8 @@ pub struct AppSection {
     /// 的 Vidu 原声放大后垫在旁白下面增强氛围感；源电平很低（均值 -41~-50dB），
     /// 建议 2~4（≈ +6~12dB）
     pub ad_ambient_volume: Option<f32>,
+    /// 素材 AI 重绘单张成本（积分，缺省 5）：生图服务不透传实耗积分，走配置价记账
+    pub ad_image_enhance_cost: Option<i64>,
     /// Vidu 已克隆音色 id（可选）：指定后跳过克隆环节直接用该音色合成旁白，零克隆费；
     /// 注意 Vidu 复刻音色为临时音色，168h 未通过 TTS 调用即删除（每次渲染自然续期）
     pub vidu_clone_voice_id: Option<String>,

@@ -69,6 +69,8 @@ video_gen_timeout = 300
 # 垫在旁白下面增强氛围感；源电平很低（均值 -41~-50dB），实测 2~4 才有效果；
 # 视频无音轨时自动跳过
 # ad_ambient_volume = 3.0
+# 素材 AI 重绘单张成本（积分，缺省 5）：生图服务不透传实耗积分，走配置价记账
+# ad_image_enhance_cost = 5
 # 可选：直接指定已有 Vidu 克隆音色 id，跳过克隆环节（零克隆费）；
 # 注意 Vidu 复刻音色 168h 未通过 TTS 调用即删除（每次渲染自然续期）
 # vidu_clone_voice_id = "soma_host_v1"
@@ -91,6 +93,20 @@ model = ""
 provider = ""
 api_key = ""
 base_url = ""
+model = ""
+
+[models.image]
+# 生图模型：素材 AI 重绘（2027-01-01）——拒收素材（分辨率不足/画幅不符）参考重绘修复。
+# 走 OpenAI 兼容生图协议（i2i：/images/generations + image 参考图字段）。
+# 推荐火山方舟 SeedEdit（支持参考图编辑）：
+#   base_url = "https://ark.cn-beijing.volces.com"
+#   api_version = "/api/v3"
+#   model = "doubao-seededit-3-0-i2i"
+# 注意：官方 OpenAI 端点不支持 image 参考图字段，i2i 仅在兼容端点（方舟等）下使用
+provider = ""
+api_key = ""
+base_url = ""
+api_version = ""
 model = ""
 
 [models.tts]

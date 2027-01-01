@@ -68,6 +68,13 @@ async fn get_config(_param: &RequestParameter) -> Result<Value> {
                 "base_url": conf.app.models.vision.base_url.as_deref().unwrap_or(""),
                 "model": conf.app.models.vision.model.as_deref().unwrap_or(""),
             },
+            "image": {
+                "provider": conf.app.models.image.provider.as_deref().unwrap_or(""),
+                "api_key": conf.app.models.image.api_key.as_deref().unwrap_or(""),
+                "base_url": conf.app.models.image.base_url.as_deref().unwrap_or(""),
+                "api_version": conf.app.models.image.api_version.as_deref().unwrap_or(""),
+                "model": conf.app.models.image.model.as_deref().unwrap_or(""),
+            },
             "tts": {
                 "provider": conf.app.models.tts.provider.as_deref().unwrap_or(""),
                 "voice": conf.app.models.tts.voice.as_deref().unwrap_or(""),
@@ -269,6 +276,12 @@ async fn save_config(param: &RequestParameter) -> Result<Value> {
         }
         if let Some(vision) = v.get("vision") {
             set_role(&mut models.vision, vision);
+        }
+        if let Some(image) = v.get("image") {
+            set_role(&mut models.image, image);
+            if let Some(av) = image.get("api_version").and_then(|x| x.as_str()) {
+                models.image.api_version = Some(av.to_string());
+            }
         }
         if let Some(tts) = v.get("tts") {
             if let Some(p) = tts.get("provider").and_then(|x| x.as_str()) {

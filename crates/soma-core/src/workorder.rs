@@ -73,7 +73,8 @@ pub struct SlotRules {
     /// 视频最长时长（秒），仅 video 槽位
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_duration_secs: Option<f64>,
-    /// 禁入镜项（首期仅提示人工复核）：certificates/seal/multi_person/stranger_face
+    /// 禁入镜项（首期仅提示人工复核）：seal/multi_person/stranger_face
+    /// （营业执照等证照允许入镜，不再禁用 certificates）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub forbidden: Vec<String>,
 }
@@ -980,6 +981,14 @@ pub struct MaterialValidation {
     pub status: String,
     /// 给业务人员看的中文说明
     pub message: String,
+    /// AI 重绘可修复（2027-01-01：分辨率不足/画幅不符类拒收为 true，格式/时长类为 false）。
+    /// 前端据此显示「AI 重绘修复」入口
+    #[serde(default)]
+    pub enhanceable: bool,
+    /// 重绘需要执行的修复动作：upscale（提分辨率）/ reportrait（转竖屏）/ rlandscape（转横屏）。
+    /// 服务端 enhance 时据此拼提示词
+    #[serde(default)]
+    pub enhance_fixes: Vec<String>,
 }
 
 impl MaterialValidation {
@@ -987,18 +996,33 @@ impl MaterialValidation {
         Self {
             status: VALIDATION_PASS.into(),
             message: message.into(),
+            enhanceable: false,
+            enhance_fixes: vec![],
         }
     }
     pub fn warn(message: impl Into<String>) -> Self {
         Self {
             status: VALIDATION_WARN.into(),
             message: message.into(),
+            enhanceable: false,
+            enhance_fixes: vec![],
         }
     }
     pub fn reject(message: impl Into<String>) -> Self {
         Self {
             status: VALIDATION_REJECT.into(),
             message: message.into(),
+            enhanceable: false,
+            enhance_fixes: vec![],
+        }
+    }
+    /// 可修复类拒收：带上重绘修复动作清单
+    pub fn reject_enhanceable(message: impl Into<String>, fixes: Vec<&str>) -> Self {
+        Self {
+            status: VALIDATION_REJECT.into(),
+            message: message.into(),
+            enhanceable: true,
+            enhance_fixes: fixes.into_iter().map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -1023,6 +1047,9 @@ pub struct ProjectMaterial {
     /// 转码原扩展名（heic/heif/webp/bmp → jpg，v3 §3.4）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcoded_from: Option<String>,
+    /// AI 重绘来源素材 id（2027-01-01 enhance 功能：指向被拒收的原素材；非重绘版为 None）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enhanced_from: Option<String>,
     /// 素材备注
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -1334,7 +1361,8 @@ pub fn count_copy_chars(text: &str) -> usize {
 /// 禁入镜项 → 人工复核提示文案（首期不做自动判定，M4 接视觉 LLM）
 fn forbidden_hint(item: &str) -> Option<&'static str> {
     match item {
-        "certificates" => Some("营业执照等证照信息"),
+        // 营业执照等证照允许入镜（2027-01-01 用户确认），历史模板里残留的 certificates 规则不再提示
+        "certificates" => None,
         "seal" => Some("公章"),
         "multi_person" => Some("多位人物入镜"),
         "stranger_face" => Some("陌生人正脸"),
@@ -1382,14 +1410,19 @@ pub fn validate_media(
     };
 
     let mut problems: Vec<String> = Vec::new();
+    // AI 重绘可修复的动作清单（分辨率/画幅类拒收才填充；格式/时长类不可修复）
+    let mut fixes: Vec<&str> = Vec::new();
 
     if let Some(ref orientation) = rules.orientation {
         let is_portrait = probe.height > probe.width;
         let want_portrait = orientation == "portrait";
         if want_portrait && !is_portrait {
             problems.push("请用手机竖屏拍摄（9:16），当前素材是横屏".to_string());
+            // 方图（宽=高）按转竖屏处理；明显横图重绘时重排为竖构图
+            fixes.push("reportrait");
         } else if !want_portrait && is_portrait {
             problems.push("请使用横屏素材（16:9），当前素材是竖屏".to_string());
+            fixes.push("rlandscape");
         }
     }
 
@@ -1400,6 +1433,7 @@ pub fn validate_media(
                 "分辨率太低（当前长边 {} 像素），请提供长边不小于 {} 像素的素材",
                 long_edge, min_edge
             ));
+            fixes.push("upscale");
         }
     }
 
@@ -1430,7 +1464,10 @@ pub fn validate_media(
     }
 
     if !problems.is_empty() {
-        return MaterialValidation::reject(problems.join("；"));
+        if fixes.is_empty() {
+            return MaterialValidation::reject(problems.join("；"));
+        }
+        return MaterialValidation::reject_enhanceable(problems.join("；"), fixes);
     }
 
     // 硬规则全过，禁入镜项给人工复核提示
@@ -1447,6 +1484,64 @@ pub fn validate_media(
             hints.join("、")
         ))
     }
+}
+
+/// ── 素材 AI 重绘（2027-01-01 V1.1）─────────────────────────────
+/// 槽位类别：按槽位 label 关键词归类，决定重绘提示词的「内容保持」段
+fn enhance_category(slot_label: &str) -> &'static str {
+    let l = slot_label;
+    if l.contains("菜品") || l.contains("菜") || l.contains("食物") {
+        "dish"
+    } else if l.contains("产品") || l.contains("包装") || l.contains("用品") {
+        "product"
+    } else if l.contains("门头") || l.contains("招牌") || l.contains("门店") {
+        "entrance"
+    } else if l.contains("人物") || l.contains("主角") || l.contains("正脸") {
+        "person"
+    } else if l.contains("就餐") || l.contains("环境") || l.contains("空间") || l.contains("区域")
+    {
+        "interior"
+    } else {
+        "generic"
+    }
+}
+
+/// 事实文字图保护：含价格/文字事实信息的图（价目表、菜单、营业时间牌）
+/// 重绘会幻觉改写数字与文字＝事实篡改，直接拒绝重绘
+pub fn enhance_disabled_reason(slot_label: &str) -> Option<String> {
+    if slot_label.contains("价格")
+        || slot_label.contains("价目")
+        || slot_label.contains("菜单")
+        || slot_label.contains("营业时间")
+    {
+        Some("这个槽位的素材含价格/文字等事实信息，AI 重绘可能改写数字与文字（事实篡改），请重新实拍，不要使用重绘".to_string())
+    } else {
+        None
+    }
+}
+
+/// 重绘提示词：内容保持（按槽位类别）+ 修复动作（upscale/reportrait/rlandscape）+ 合规尾缀
+pub fn enhance_prompt(slot_label: &str, fixes: &[String]) -> String {
+    let cat = enhance_category(slot_label);
+    let keep = match cat {
+        "dish" => "以图 1 的菜品为参考重绘：菜品本身保持不变（食材、配料、碗盘器皿与摆盘一致），重绘为真实餐厅实拍菜品特写，自然光，有食欲，画面干净真实",
+        "product" => "以图 1 的产品为参考重绘：产品包装造型、颜色与包装自带品牌文字完全保持不变，去除所有海报营销文案、标题大字、角标与徽章，改为单一产品近距特写占满画面主体，光线均匀柔和，背景干净",
+        "entrance" => "以图 1 的门店为参考重绘：门头招牌的文字内容与门店外观特征完全保持不变，重绘为真实街边实拍，招牌完整清晰可读，白天自然光，画面干净",
+        "person" => "以图 1 的人物为参考重绘：人物外貌特征、发型与服装保持不变，清晰单人照，自然光线，背景简洁，真实自然",
+        "interior" => "以图 1 的空间为参考重绘：空间布局与陈设特征保持不变，重绘为真实实拍风格，明亮整洁，画面干净",
+        _ => "以图 1 的画面主体为参考重绘：主体内容保持不变，重绘为高清晰度真实照片，画面干净",
+    };
+    let mut p = format!("{keep}。");
+    for f in fixes {
+        match f.as_str() {
+            "upscale" => p.push_str("重绘为高清细节水准（长边不少于 1080 像素的清晰度），避免模糊与插值感。"),
+            "reportrait" => p.push_str("重排为竖屏 9:16 构图，主体居中偏下，上方留出背景。"),
+            "rlandscape" => p.push_str("重排为横屏 16:9 构图，主体居中。"),
+            _ => {}
+        }
+    }
+    p.push_str("除主体自带包装/招牌文字外，画面中不得出现任何其他文字、水印、商标。");
+    p
 }
 
 /// T1 内置种子模板：产品广告四段式（痛点引入 → 产品亮相 → 种草体验 → 到店转化）
@@ -1548,8 +1643,8 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 seg_type: SEG_TYPE_AI_HOST.to_string(),
                 target_duration_secs: 8.0,
                 material_slots: vec![
-                    portrait_photo("H1", "人物参考照（主播，单人正脸）", vec!["certificates", "multi_person"]),
-                    portrait_photo("H2", "场景参考照（室内场景）", vec!["certificates", "seal"]),
+                    portrait_photo("H1", "人物参考照（主播，单人正脸）", vec!["multi_person"]),
+                    portrait_photo("H2", "场景参考照（室内场景）", vec!["seal"]),
                     product_photo,
                 ],
                 fact_fields: vec![
@@ -1690,8 +1785,8 @@ pub fn t1_product_ad_seed() -> ScriptTemplate {
                 seg_type: SEG_TYPE_AI_HOST.to_string(),
                 target_duration_secs: 6.0,
                 material_slots: vec![
-                    portrait_photo("H3", "人物参考照（同①主播）", vec!["certificates", "multi_person"]),
-                    portrait_photo("H4", "场景参考照（门店前台/品牌墙）", vec!["certificates", "seal"]),
+                    portrait_photo("H3", "人物参考照（同①主播）", vec!["multi_person"]),
+                    portrait_photo("H4", "场景参考照（门店前台/品牌墙）", vec!["seal"]),
                 ],
                 fact_fields: vec![
                     FactField {
@@ -1759,7 +1854,7 @@ pub fn t7_store_traffic_seed() -> ScriptTemplate {
             orientation: Some("portrait".to_string()),
             min_long_edge: Some(1080),
             // 每张主体照只放一个人，两人同框由生成阶段合成
-            forbidden: vec!["certificates".to_string(), "multi_person".to_string()],
+            forbidden: vec!["multi_person".to_string()],
             ..Default::default()
         },
     };
@@ -2180,7 +2275,7 @@ fn tpl_photo_slot(code: &str, label: &str) -> MaterialSlot {
         rules: SlotRules {
             orientation: Some("portrait".to_string()),
             min_long_edge: Some(1080),
-            forbidden: vec!["certificates".to_string(), "multi_person".to_string()],
+            forbidden: vec!["multi_person".to_string()],
             ..Default::default()
         },
     }
@@ -2308,7 +2403,8 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
         //   槽位重排（V1 进店跟拍、V2 护理区）；生成次数不变（仍是 6 镜，AI 段 2 次）。
         // v3.3.0（2026-12-31 模板集评审整改）：③标题去「一客一用」硬编码；⑤叙事去掉已删除的
         //   「服务规范」引用；价格默认台词改「{price_info}，明码标价。」避免语病
-        version: "3.3.0".to_string(),
+        // v3.4.0（2027-01-01 旁白越界整改）：④护理区旁白禁止提前提问/评价价格（划不划算等属⑤价格段）
+        version: "3.4.0".to_string(),
         status: "enabled".to_string(),
         industry: "美肤".to_string(),
         visual_style: Some(VisualStyle {
@@ -2476,7 +2572,7 @@ pub fn t8_beauty_visit_seed() -> ScriptTemplate {
                 ),
                 tts_copy_key: Some("treatment_desc1".to_string()),
                 narrative_perspective: Some(
-                    "小达人第一人称画外音：以探访介绍口吻介绍项目与用品（如「来看看他们家的{treatment_name}」「{treatment_name}会用到的用品都在这」），只介绍不虚构亲身体验（无真实体验依据时不得说「做了」「做完」等体验叙述），不承诺功效、不写因果；本段禁止出现号召话术".to_string(),
+                    "小达人第一人称画外音：以探访介绍口吻介绍护理区环境、用品与 {treatment_name}（如「来看看他们家的{treatment_name}」「{treatment_name}会用到的用品都在这」），只介绍不虚构亲身体验（无真实体验依据时不得说「做了」「做完」等体验叙述），不承诺功效、不写因果；本段禁止出现号召话术，也禁止提问或评价价格/价值（不要出现价格、划不划算、值不值、多少钱、贵不贵、合不合理等词——这些属于下一镜⑤价格段）".to_string(),
                 ),
                 title_overlay: Some(TitleOverlay {
                     text: "{treatment_name}".to_string(),
@@ -5309,6 +5405,7 @@ mod tests {
                 approved: false,
                 reused_from: None,
                 transcoded_from: None,
+                enhanced_from: None,
                 note: None,
                 created_at: "2026-01-01".into(),
             }
@@ -5903,7 +6000,7 @@ mod tests {
     #[test]
     fn test_t8_v3_orchestration() {
         let t = t8_beauty_visit_seed();
-        assert_eq!(t.version, "3.3.0");
+        assert_eq!(t.version, "3.4.0");
         assert_eq!(t.segments.len(), 6);
         assert_eq!(t.chapters.len(), 3);
         assert!(t.visual_style.is_some(), "v3 必须带全片视觉基线");
@@ -6437,5 +6534,47 @@ mod tests {
                 tid
             );
         }
+    }
+
+    /// 素材 AI 重绘（2027-01-01 V1.1）：拒收结构化 + 提示词构建 + 事实图保护
+    #[test]
+    fn test_material_enhance_semantics() {
+        // 分辨率不足拒收 → enhanceable + upscale 修复动作
+        let rules = SlotRules {
+            orientation: Some("portrait".to_string()),
+            min_long_edge: Some(1080),
+            min_duration_secs: None,
+            max_duration_secs: None,
+            forbidden: vec![],
+        };
+        // 造一张小图（拉 h397 扩到 500x646 尺寸不现实，直接用 tiny png 交 probe 失败路径不合适；
+        // 用提示词与禁用逻辑单测，enhanceable 的行为由服务端复检实测覆盖）
+        let v = MaterialValidation::reject_enhanceable(
+            "分辨率太低（当前长边 500 像素），请提供长边不小于 1080 像素的素材",
+            vec!["upscale"],
+        );
+        assert!(v.enhanceable);
+        assert_eq!(v.enhance_fixes, vec!["upscale"]);
+
+        // 禁用：价格/价目/菜单/营业时间图不重绘（事实篡改风险）
+        assert!(enhance_disabled_reason("价目表/价格牌照片").is_some());
+        assert!(enhance_disabled_reason("菜单照片").is_some());
+        assert!(enhance_disabled_reason("菜品特写照").is_none());
+
+        // 提示词：按槽位类别选「内容保持」段，修复动作拼尾
+        let p = enhance_prompt("菜品特写照", &["upscale".to_string(), "reportrait".to_string()]);
+        assert!(p.contains("菜品本身保持不变"), "菜品类提示词缺失：{}", p);
+        assert!(p.contains("1080"), "upscale 修复动作缺失：{}", p);
+        assert!(p.contains("竖屏 9:16"), "reportrait 修复动作缺失：{}", p);
+        assert!(p.contains("不得出现任何其他文字"), "合规尾缀缺失：{}", p);
+
+        // 门头类与产品类走各自文案
+        assert!(enhance_prompt("门店门头照", &[]).contains("招牌"));
+        assert!(enhance_prompt("产品主体照", &[]).contains("产品包装造型"));
+
+        // 普通拒收不可修复
+        let plain = MaterialValidation::reject("这个槽位需要上传照片");
+        assert!(!plain.enhanceable);
+        assert!(plain.enhance_fixes.is_empty());
     }
 }

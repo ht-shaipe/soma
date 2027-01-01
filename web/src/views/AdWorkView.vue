@@ -266,10 +266,11 @@ function sampleOf(templateId: string) {
 
 const selectedTemplate = computed(() => templates.value.find((t) => t.id === createTemplateId.value))
 
-/** 模板按行业分组（开单弹窗 el-option-group 用） */
+/** 模板按行业分组（开单弹窗 el-option-group 用；停用模板不可开单） */
 const templatesByIndustry = computed(() => {
   const groups: Record<string, typeof templates.value> = {}
   for (const t of templates.value) {
+    if (t.status === 'disabled') continue
     const ind = t.industry || '美肤'
     if (!groups[ind]) groups[ind] = []
     groups[ind].push(t)

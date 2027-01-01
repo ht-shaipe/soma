@@ -133,6 +133,8 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "copy_preset_delete" => copy_preset_delete(param).await,
         "copy_apply_preset" => copy_apply_preset(param).await,
         "material_approve" => material_approve(param).await,
+        "material_enhance" => material_enhance(param).await,
+        "material_adopt" => material_adopt(param).await,
         "storyboard_get" => storyboard_get(param).await,
         "storyboard_update" => storyboard_update(param).await,
         "segment_generate" => segment_generate(param).await,
@@ -677,6 +679,9 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
     let template = ad_store::with_ad_store(|s| s.get_template(&template_id))
         .map_err(|e| error!("{}", e))?
         .ok_or_else(|| error!("模板 {} 不存在", template_id))?;
+    if template.status == "disabled" {
+        return Err(error!("模板「{}」已停用，请先在模板管理启用", template.name));
+    }
 
     // v3 §2.1：建单即固定模板快照，模板后续编辑不影响存量单
     // P1.5：行业包同样在建单时快照，包后续修改不影响存量单
@@ -759,6 +764,7 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
                         created_at: String::new(),
                         reused_from: Some(src_mat.id.clone()),
                         transcoded_from: src_mat.transcoded_from.clone(),
+                        enhanced_from: src_mat.enhanced_from.clone(),
                         note: None,
                     });
                 }
@@ -1342,6 +1348,7 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
         created_at: String::new(),
         reused_from: None,
         transcoded_from,
+        enhanced_from: None,
         note: None,
     };
 
@@ -1408,6 +1415,7 @@ pub async fn upload_material(mut payload: Multipart) -> HttpResponse {
                         created_at: String::new(),
                         reused_from: Some(inserted.id.clone()),
                         transcoded_from: inserted.transcoded_from.clone(),
+                        enhanced_from: inserted.enhanced_from.clone(),
                         note: Some("同组自动复用".to_string()),
                     };
                     if let Ok(m) = ad_store::with_ad_store(|s| s.insert_material(record)) {
@@ -1690,6 +1698,7 @@ async fn material_reuse(param: &RequestParameter) -> Result<Value> {
         created_at: String::new(),
         reused_from: Some(source.id.clone()),
         transcoded_from: source.transcoded_from.clone(),
+        enhanced_from: source.enhanced_from.clone(),
         note: None,
     };
     let inserted =
@@ -1802,6 +1811,50 @@ async fn material_approve(param: &RequestParameter) -> Result<Value> {
     }))
 }
 
+/// 素材 AI 重绘（2027-01-01 V1.1）：拒收素材参考重绘修复
+///
+/// 参数：project_id、material_id（拒收记录 id）、count（可选 1~3，默认 1）
+/// 返回：candidates（候选版本列表，含复检结果）+ 重绘后工作单
+async fn material_enhance(param: &RequestParameter) -> Result<Value> {
+    let project_id = param.value.get_def_string("project_id", "");
+    let material_id = param.value.get_def_string("material_id", "");
+    let count = param
+        .value
+        .get("count")
+        .and_then(|x| x.as_i64())
+        .unwrap_or(1)
+        .clamp(1, 3) as u32;
+    if project_id.is_empty() || material_id.is_empty() {
+        return Err(error!("缺少 project_id / material_id"));
+    }
+    let candidates = crate::service::adenhance::enhance_material(&project_id, &material_id, count)
+        .await
+        .map_err(|e| error!("{}", e))?;
+    let project = ad_store::with_ad_store(|s| s.get_project(&project_id))
+        .map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "candidates": candidates.iter().map(jv).collect::<Vec<_>>(),
+        "project": project.map(|p| jv(&p)).unwrap_or(Value::Null),
+        "note": "重绘版本已落库；复检通过的可直接「采用」，采用后替换原拒收素材参与生成",
+    }))
+}
+
+/// 采用重绘版本：选中的候选 approved；同源其他候选标「未采用」
+async fn material_adopt(param: &RequestParameter) -> Result<Value> {
+    let material_id = param.value.get_def_string("material_id", "");
+    if material_id.is_empty() {
+        return Err(error!("缺少 material_id"));
+    }
+    let chosen = crate::service::adenhance::adopt_enhanced(&material_id)
+        .map_err(|e| error!("{}", e))?;
+    let project = ad_store::with_ad_store(|s| s.get_project(&chosen.project_id))
+        .map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "material": jv(&chosen),
+        "project": project.map(|p| jv(&p)).unwrap_or(Value::Null),
+    }))
+}
+
 /// 敏感词库路径（与 digital_human 同源：resource/sensitive_words.txt）
 fn sensitive_words_path() -> String {
     std::env::current_dir()
@@ -1820,6 +1873,72 @@ fn extract_json_object(raw: &str) -> Option<String> {
         return None;
     }
     Some(raw[start..=end].to_string())
+}
+
+/// 价格/价值判断关键词：只允许出现在价格段（标题/文案标签/事实字段含价格语义），
+/// 防止非价格段提前问「划不划算/值不值/多少钱」等越界内容
+fn price_value_leak(text: &str) -> Option<&'static str> {
+    [
+        "划不划算", "值不值", "多少钱", "贵不贵", "合不合理", "性价比", "划算", "价格", "优惠",
+    ]
+    .iter()
+    .copied()
+    .find(|w| text.contains(w))
+}
+
+fn segment_allows_price_value(seg: &soma_core::workorder::TemplateSegment) -> bool {
+    let has_price_word = |s: &str| {
+        ["价格", "报价", "价位", "优惠", "套餐", "性价比", "费用", "预算"]
+            .iter()
+            .any(|w| s.contains(w))
+    };
+    has_price_word(&seg.title)
+        || seg.copy_fields.iter().any(|c| has_price_word(&c.label) || c.key.contains("price"))
+        || seg
+            .fact_fields
+            .iter()
+            .any(|f| f.key.contains("price") || has_price_word(&f.label))
+}
+
+/// 生成给文案 LLM 的全片分镜结构摘要（章节/镜序/段标题/承接/文案字段），
+/// 让单段重写或整单生成时模型都能看到「整条视频的逻辑」，而不是只看当前段 label。
+fn template_outline_note(template: &ScriptTemplate) -> String {
+    let mut lines: Vec<String> = vec!["全片分镜结构（按播放顺序，文案必须与整体逻辑一致）：".to_string()];
+    let mut last_chapter: Option<String> = None;
+    for (i, seg) in ordered_segments(template).iter().enumerate() {
+        if let Some(ck) = seg.chapter_key.as_deref() {
+            if last_chapter.as_deref() != Some(ck) {
+                if let Some(ch) = template.chapters.iter().find(|c| c.key == ck) {
+                    lines.push(format!("【章节 {} · {}】{}", ch.key, ch.title, ch.goal));
+                }
+                last_chapter = Some(ck.to_string());
+            }
+        }
+        let copy_labels: Vec<String> = seg
+            .copy_fields
+            .iter()
+            .map(|c| format!("{}({})", c.label, c.char_budget.map(|b| b.to_string()).unwrap_or_else(|| "—".into())))
+            .collect();
+        let mut line = format!(
+            "{}. {}（{}，{}，{:.1}s）",
+            i + 1,
+            seg.title,
+            seg.key,
+            seg.seg_type,
+            seg.target_duration_secs
+        );
+        if !copy_labels.is_empty() {
+            line.push_str(&format!(" 文案字段：{}", copy_labels.join("、")));
+        }
+        if let Some(v) = seg.continuity_in.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            line.push_str(&format!("；开头承接：{}", v));
+        }
+        if let Some(v) = seg.continuity_out.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            line.push_str(&format!("；结尾定格：{}", v));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
 }
 
 /// 调 LLM 生成文案并解析为 copy_key → 文案；失败返回 None（调用方决定降级）。
@@ -2098,6 +2217,11 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     // §10.4 M5-a：章节化模板 → 文案 LLM 启用章节规则（同章共用主语/章末留钩子）+ 章节预算校验
     let has_chapters = !template.chapters.is_empty();
     let mut narration_note = template.narration_flow.clone().unwrap_or_default();
+    let outline = template_outline_note(&template);
+    if !outline.is_empty() {
+        narration_note.push('\n');
+        narration_note.push_str(&outline);
+    }
     if let Some(hook) = project.hook_type.as_deref() {
         narration_note.push_str(soma_core::workorder::hook_type_note(hook));
     }
@@ -2290,6 +2414,8 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         String::new()
     };
 
+    // 单段重写只请求一次（此前会整单重试 + 逐段降级重复同一请求 3 次，LLM 网络超时时等待数分钟）；
+    // 整单生成保留“失败重试 1 次，再失败逐段降级”，但单目标时不再重复同一请求。
     let mut filled_map = match try_generate_copies(
         provider,
         &facts_json,
@@ -2303,69 +2429,94 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     .await
     {
         Some(m) => m,
-        None => {
-            match try_generate_copies(
-                provider,
-                &facts_json,
-                &segments_json,
-                &context_note,
-                has_chapters,
-                &narration_note,
-                &experience_policy,
-                &conf,
-            )
-            .await
-            {
-                Some(m) => m,
-                None => {
-                    warnings.push("整单文案生成失败（已重试），改为逐段生成".to_string());
-                    let mut m = BTreeMap::new();
-                    for (seg_key, ck, budget, label, role, perspective) in &targets {
-                        let mut item = serde_json::json!({
-                            // 与整单路径同口径：key 用文案字段 key（ck），返回按 ck 回填
-                            "key": ck,
-                            "label": label,
-                            "char_budget": budget
-                        });
-                        if let Some(r) = role {
-                            item["role"] = serde_json::json!(r);
-                        }
-                        if let Some(p) = perspective {
-                            item["perspective"] = serde_json::json!(p);
-                        }
-                        let _ = seg_key;
-                        let seg_json = serde_json::to_string(&vec![item]).unwrap_or_default();
-                        if let Some(part) = try_generate_copies(
-                            provider,
-                            &facts_json,
-                            &seg_json,
-                            &context_note,
-                            has_chapters,
-                            &narration_note,
-                            &experience_policy,
-                            &conf,
-                        )
-                        .await
-                        {
-                            if let Some(text) = part.get(ck) {
-                                m.insert(ck.clone(), text.clone());
-                            }
+        None if !only_seg.is_empty() => {
+            warnings.push(format!(
+                "「{}」AI 重写失败（LLM 未返回，可能是网络超时），请稍后重试或手写",
+                only_seg
+            ));
+            BTreeMap::new()
+        }
+        None => match try_generate_copies(
+            provider,
+            &facts_json,
+            &segments_json,
+            &context_note,
+            has_chapters,
+            &narration_note,
+            &experience_policy,
+            &conf,
+        )
+        .await
+        {
+            Some(m) => m,
+            None if targets.len() <= 1 => {
+                warnings.push("文案生成失败（LLM 多次未返回），请稍后重试或手写".to_string());
+                BTreeMap::new()
+            }
+            None => {
+                warnings.push("整单文案生成失败（已重试），改为逐段生成".to_string());
+                let mut m = BTreeMap::new();
+                for (seg_key, ck, budget, label, role, perspective) in &targets {
+                    let mut item = serde_json::json!({
+                        // 与整单路径同口径：key 用文案字段 key（ck），返回按 ck 回填
+                        "key": ck,
+                        "label": label,
+                        "char_budget": budget
+                    });
+                    if let Some(r) = role {
+                        item["role"] = serde_json::json!(r);
+                    }
+                    if let Some(p) = perspective {
+                        item["perspective"] = serde_json::json!(p);
+                    }
+                    let _ = seg_key;
+                    let seg_json = serde_json::to_string(&vec![item]).unwrap_or_default();
+                    if let Some(part) = try_generate_copies(
+                        provider,
+                        &facts_json,
+                        &seg_json,
+                        &context_note,
+                        has_chapters,
+                        &narration_note,
+                        &experience_policy,
+                        &conf,
+                    )
+                    .await
+                    {
+                        if let Some(text) = part.get(ck) {
+                            m.insert(ck.clone(), text.clone());
                         }
                     }
-                    m
                 }
+                m
             }
-        }
+        },
     };
 
     let mut filled = 0usize;
-    for (_seg_key, ck, budget, label, _role, _perspective) in &targets {
+    for (seg_key, ck, budget, label, _role, _perspective) in &targets {
         let text = match filled_map.remove(ck) {
             Some(t) => t.trim().to_string(),
             None => continue,
         };
         if text.is_empty() {
             continue;
+        }
+        // 段功能越界拦截：非价格段不得提前提问/评价价格（划不划算/值不值/多少钱等）
+        if let Some(w) = price_value_leak(&text) {
+            let seg_allows = template
+                .segments
+                .iter()
+                .find(|sg| sg.key == *seg_key)
+                .map(segment_allows_price_value)
+                .unwrap_or(true);
+            if !seg_allows {
+                warnings.push(format!(
+                    "「{}」生成结果含价格/价值判断「{}」，属于价格段内容，已跳过未保存（请重试或手改）",
+                    label, w
+                ));
+                continue;
+            }
         }
         // 合规双保险（P0 分级）：blocked 命中直接跳过；evidence_required 在当前策略下也跳过
         if let Some(hit) = check_copy_compliance_with_rules(&text, &experience_policy, &blocked_rules, &evidence_rules) {
@@ -3275,6 +3426,11 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
         .join("
 ");
     let mut narration = template.narration_flow.clone().unwrap_or_default();
+    let outline = template_outline_note(&template);
+    if !outline.is_empty() {
+        narration.push('\n');
+        narration.push_str(&outline);
+    }
     if let Some(hook) = project.hook_type.as_deref() {
         narration.push_str(soma_core::workorder::hook_type_note(hook));
     }
@@ -3307,6 +3463,21 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
             Some(t) if !t.trim().is_empty() => t.trim().to_string(),
             _ => continue,
         };
+        if let Some(w) = price_value_leak(&text) {
+            let seg_allows = template
+                .segments
+                .iter()
+                .find(|sg| sg.key == t.seg_key)
+                .map(segment_allows_price_value)
+                .unwrap_or(true);
+            if !seg_allows {
+                notes.push(format!(
+                    "「{}」自动重生成含价格/价值判断「{}」（属于价格段内容），已跳过",
+                    t.label, w
+                ));
+                continue;
+            }
+        }
         if let Some(hit) = check_copy_compliance_with_rules(
             &text,
             &experience_policy,

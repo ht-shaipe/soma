@@ -82,6 +82,10 @@ export interface IndustryPack {
 export interface MaterialValidation {
   status: 'pass' | 'warn' | 'reject'
   message: string
+  /** AI 重绘可修复（分辨率不足/画幅不符类拒收） */
+  enhanceable?: boolean
+  /** 重绘修复动作：upscale / reportrait / rlandscape */
+  enhance_fixes?: string[]
 }
 
 export interface ProjectMaterial {
@@ -99,6 +103,8 @@ export interface ProjectMaterial {
   reused_from?: string | null
   /** M2：服务端转码时记录原扩展名（如 "heic"） */
   transcoded_from?: string | null
+  /** 2027-01-01：AI 重绘来源素材 id（指向被拒收的原素材） */
+  enhanced_from?: string | null
   /** M2：素材备注 */
   note?: string | null
 }
@@ -476,6 +482,20 @@ export function generateSegmentCopy(projectId: string, segmentKey: string, force
 export function approveMaterial(materialId: string) {
   return api
     .post('/adwork/material_approve', { material_id: materialId })
+    .then(extractData<{ material: ProjectMaterial; project: AdProject | null }>)
+}
+
+/** 素材 AI 重绘（2027-01-01 V1.1）：拒收素材参考重绘修复，count 1~3 版本 */
+export function enhanceMaterial(projectId: string, materialId: string, count = 1) {
+  return api
+    .post('/adwork/material_enhance', { project_id: projectId, material_id: materialId, count })
+    .then(extractData<{ candidates: ProjectMaterial[]; project: AdProject | null }>)
+}
+
+/** 采用重绘版本：选中版本 approved，同源其他版本标「未采用」 */
+export function adoptMaterial(materialId: string) {
+  return api
+    .post('/adwork/material_adopt', { material_id: materialId })
     .then(extractData<{ material: ProjectMaterial; project: AdProject | null }>)
 }
 
