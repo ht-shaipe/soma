@@ -128,6 +128,7 @@ fn test_three_stage_compose_smoke() {
         ],
         bgm_path: None,
         bgm_volume: 0.3,
+        experience_policy: "none".into(),
         work_dir: dir.to_string_lossy().to_string(),
         output_path: dir.join("final.mp4").to_string_lossy().to_string(),
     };

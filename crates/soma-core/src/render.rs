@@ -212,6 +212,9 @@ pub struct RenderPlan {
     /// 配乐音量（0~1）
     #[serde(default = "default_bgm_volume")]
     pub bgm_volume: f32,
+    /// 体验声明策略快照（P0）：unknown|none|observed|real
+    #[serde(default)]
+    pub experience_policy: String,
     /// 工作目录（分段产物落盘，见 §5.4）
     pub work_dir: String,
     /// 成片输出路径
@@ -620,6 +623,7 @@ mod tests {
             ],
             bgm_path: None,
             bgm_volume: 0.3,
+            experience_policy: "none".into(),
             work_dir: "w".into(),
             output_path: "o.mp4".into(),
         };

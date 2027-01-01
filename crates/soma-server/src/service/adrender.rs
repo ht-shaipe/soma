@@ -418,6 +418,25 @@ fn build_plan(
 
     let mut blockers: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let policy = project.effective_experience_policy().to_string();
+    let pack = project
+        .pack_snapshot
+        .clone()
+        .or_else(|| crate::ad_store::pack_for_template(&template).ok().flatten());
+    if policy == "real" {
+        if project.experience_evidence_material_ids.is_empty() {
+            blockers.push("体验策略为「有真实体验」，请先绑定体验素材".to_string());
+        } else {
+            for mid in &project.experience_evidence_material_ids {
+                let ok = materials.iter().any(|m| {
+                    m.id == *mid && m.validation.status != VALIDATION_REJECT
+                });
+                if !ok {
+                    blockers.push(format!("绑定的体验素材 {} 不存在或不可用", mid));
+                }
+            }
+        }
+    }
     let mut plans: Vec<SegmentRenderPlan> = Vec::new();
     let mut ai_count = 0usize;
     let mut offset = 0.0_f64;
@@ -476,7 +495,7 @@ fn build_plan(
                     }
                     _ if seg.prompt_template.is_some() => {
                         blockers.push(format!(
-                            "段「{}」请上传实拍视频，或在分镜台用 AI 生成画面（二选一）",
+                            "段「{}」请上传实拍视频，或补齐参考照片后在分镜台用 AI 生成（二选一）",
                             seg.title
                         ));
                         String::new()
@@ -506,10 +525,12 @@ fn build_plan(
             }
         };
         if let Some(src) = source_duration {
-            if src + 0.05 < target * 0.85 {
+            // 与上传校验共用同一口径：min_source_duration_secs(target) = ceil(target×0.85, 0.1s)
+            let min_src = soma_core::workorder::min_source_duration_secs(target);
+            if src + 0.05 < min_src {
                 blockers.push(format!(
-                    "段「{}」素材时长 {:.1}s 不足目标 {:.1}s（缺口超过 15%），请补拍",
-                    seg.title, src, target
+                    "段「{}」素材时长 {:.1}s 不足目标 {:.1}s（最少需 {:.1}s），请补拍",
+                    seg.title, src, target, min_src
                 ));
             }
         }
@@ -560,6 +581,28 @@ fn build_plan(
                         "段「{}」文案「{}」{} 字略超预算 {} 字，成片旁白可能偏长",
                         seg.title, cf.label, chars, budget
                     ));
+                }
+                // P0：体验声明/合规（unknown 存量单只警告；其余策略拦截）
+                if let Some(hit) = soma_core::workorder::check_copy_compliance_with_pack(
+                    &text,
+                    &policy,
+                    pack.as_ref(),
+                ) {
+                    let msg = match hit.level {
+                        soma_core::workorder::ComplianceLevel::Blocked => format!(
+                            "段「{}」文案「{}」含禁用词「{}」",
+                            seg.title, cf.label, hit.term
+                        ),
+                        soma_core::workorder::ComplianceLevel::EvidenceRequired => format!(
+                            "段「{}」文案「{}」含第一人称体验「{}」，当前体验策略为「{}」",
+                            seg.title, cf.label, hit.term, policy
+                        ),
+                    };
+                    if policy == "unknown" {
+                        warnings.push(format!("{}（存量单仅警告）", msg));
+                    } else {
+                        blockers.push(msg);
+                    }
                 }
             }
         }
@@ -650,6 +693,30 @@ fn build_plan(
             }
             None => Vec::new(),
         };
+        // P0：花字/标题同样校验（此前只校验口播）
+        for cue in &title_overlays {
+            if let Some(hit) = soma_core::workorder::check_copy_compliance_with_pack(
+                &cue.text,
+                &policy,
+                pack.as_ref(),
+            ) {
+                let msg = format!(
+                    "段「{}」花字「{}」命中{}「{}」",
+                    seg.title,
+                    cue.text,
+                    match hit.level {
+                        soma_core::workorder::ComplianceLevel::Blocked => "禁用词",
+                        soma_core::workorder::ComplianceLevel::EvidenceRequired => "体验声明",
+                    },
+                    hit.term
+                );
+                if policy == "unknown" {
+                    warnings.push(format!("{}（存量单仅警告）", msg));
+                } else {
+                    blockers.push(msg);
+                }
+            }
+        }
 
         plans.push(SegmentRenderPlan {
             segment_key: seg.key.clone(),
@@ -705,6 +772,7 @@ fn build_plan(
         segments: plans,
         bgm_path,
         bgm_volume: conf.app.app.ad_bgm_volume.unwrap_or(0.3).clamp(0.0, 1.0),
+        experience_policy: project.effective_experience_policy().to_string(),
         work_dir,
         output_path,
     };
@@ -1393,6 +1461,42 @@ fn synthesize_tts_vidu(text: &str, voice_id: &str, output: &str) -> Result<(), S
         match bridge(vv.synthesize_to_file(voice_id, text, ad_tts_speed(), output)) {
             Ok(Ok(credits)) => {
                 log::info!("Vidu 语音合成完成（{} 积分）：{}", credits, output);
+                // 成本流水：TTS 实耗积分记账（2026-12-31 起）。此前只写日志不入台账，
+                // 单片成本核不出来；credits 由 Vidu audio-tts 响应返回，为实耗口径。
+                // project_id/segment_key 从产物路径解析（storage/adwork/{pid}/audio/{seg}.tts.N.mp3），
+                // 解析失败仅跳过记账，不影响渲染主流程
+                if credits > 0 {
+                    let parts: Vec<&str> = output.split('/').collect();
+                    if let Some(idx) = parts.iter().position(|p| *p == "adwork") {
+                        let pid = parts.get(idx + 1).copied().unwrap_or("");
+                        let seg = parts
+                            .last()
+                            .map(|f| {
+                                f.split(".tts.").next().unwrap_or(f).trim_end_matches(".mp3")
+                            })
+                            .unwrap_or("");
+                        if !pid.is_empty() {
+                            let detail = serde_json::json!({
+                                "voice_id": voice_id,
+                                "chars": text.chars().count(),
+                                "output": output,
+                            });
+                            if let Err(e) = ad_store::with_ad_store(|s| {
+                                s.insert_cost_ledger(
+                                    pid,
+                                    None,
+                                    Some(seg),
+                                    "vidu_tts",
+                                    1,
+                                    credits,
+                                    &detail,
+                                )
+                            }) {
+                                log::warn!("TTS 成本流水写入失败: {}", e);
+                            }
+                        }
+                    }
+                }
                 if Path::new(output).exists() {
                     return Ok(());
                 }

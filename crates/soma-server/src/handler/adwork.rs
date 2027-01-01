@@ -21,7 +21,9 @@ use actix_web::{web, HttpResponse};
 use futures::StreamExt;
 use soma_core::workorder::{
     auto_clip_video_if_too_long, auto_loop_video_if_too_short, chapter_copy_budgets,
-    check_readiness, compliance_forbidden_note, count_copy_chars, find_compliance_violation,
+    check_copy_compliance, check_copy_compliance_with_pack, check_readiness,
+    compliance_forbidden_note, count_copy_chars,
+    find_compliance_violation,
     STATUS_ACCEPTED,
     is_chapter_end, ordered_segments, normalize_group_label, render_copy_with_facts, render_prompt,
     transcode_image_to_jpeg, validate_media, AdProject, CopyPreset, MaterialSlot, ProjectFeedback,
@@ -65,16 +67,40 @@ fn apply_preset_to_project(
         .iter()
         .flat_map(|s| s.copy_fields.iter().map(|c| c.key.as_str()))
         .collect();
+    // 模板声明的事实字段（旧快照可能没有新字段，如 T1 的 care_focus）
+    let declared_facts: std::collections::BTreeSet<&str> = template
+        .segments
+        .iter()
+        .flat_map(|s| s.fact_fields.iter().map(|f| f.key.as_str()))
+        .collect();
+    let placeholder_re = regex::Regex::new(r"\{([a-zA-Z0-9_]+)\}").ok();
     let mut applied = 0usize;
     for (k, line) in &preset.values {
         if !template_keys.contains(&k.as_str()) {
             continue;
         }
         let rendered = render_copy_with_facts(line, &project.fact_values);
+        // 旧快照未声明该事实字段时，占位符永远填不上：跳过该句，避免把「{care_focus}」念进配音
+        if let Some(re) = &placeholder_re {
+            let unresolved_unknown = re.captures_iter(&rendered).any(|c| {
+                c.get(1)
+                    .map(|m| !declared_facts.contains(m.as_str()))
+                    .unwrap_or(false)
+            });
+            if unresolved_unknown {
+                log::warn!(
+                    "台词库 {} 的字段 {} 依赖当前模板未声明的事实字段，已跳过",
+                    preset.id,
+                    k
+                );
+                continue;
+            }
+        }
         project.copy_values.insert(k.clone(), rendered);
         project.copy_meta.insert(k.clone(), format!("preset:{}", preset.id));
         applied += 1;
     }
+    project.hook_type = preset.hook_type.clone();
     applied
 }
 
@@ -87,6 +113,7 @@ pub async fn distribute(param: &RequestParameter) -> Result<Value> {
         "project_get" => project_get(param).await,
         "project_update_facts" => project_update_facts(param).await,
         "project_update_quality" => project_update_quality(param).await,
+        "project_update_experience" => project_update_experience(param).await,
         "project_delete" => project_delete(param).await,
         "material_delete" => material_delete(param).await,
         "shotlist_get" => shotlist_get(param).await,
@@ -148,6 +175,8 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
         .ok_or_else(|| error!("模板 {} 不存在", template_id))?;
 
     // v3 §2.1：建单即固定模板快照，模板后续编辑不影响存量单
+    // P1.5：行业包同样在建单时快照，包后续修改不影响存量单
+    let pack_snapshot = ad_store::pack_for_template(&template).unwrap_or(None);
     let mut project = AdProject {
         id: utils::get_uuid(),
         template_id: template.id.clone(),
@@ -164,6 +193,10 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
         accept_rounds: 0,
         aspect_ratio: "9:16".to_string(),
         video_quality: None,
+        experience_policy: "none".to_string(),
+        experience_evidence_material_ids: Vec::new(),
+        hook_type: None,
+        pack_snapshot,
         status: STATUS_COLLECTING.to_string(),
         created_at: String::new(),
         updated_at: String::new(),
@@ -233,13 +266,30 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
     // （复制单同样走这里：来源单文案不带走，用当前事实渲染默认台词重新起稿）
     let presets = ad_store::with_ad_store(|s| s.list_copy_presets(&template.id))
         .map_err(|e| error!("{}", e))?;
-    if let Some(def) = presets
+    // P1 开头轮换：在「启用 + 无体验声明」的套里按项目 id 轮换，避免同模板连续出片开头重复；
+    // 没有候选时回退默认套/第一套（旧行为）。
+    let candidates: Vec<&soma_core::workorder::CopyPreset> = presets
         .iter()
-        .find(|p| p.is_default)
-        .or_else(|| presets.first())
-    {
+        .filter(|p| p.status == "active" && p.evidence_policy == "none")
+        .collect();
+    let chosen = if candidates.is_empty() {
+        presets
+            .iter()
+            .find(|p| p.is_default)
+            .or_else(|| presets.first())
+    } else {
+        let hash: usize = project.id.bytes().map(|b| b as usize).sum();
+        Some(candidates[hash % candidates.len()])
+    };
+    if let Some(def) = chosen {
         let n = apply_preset_to_project(&mut project, def, &template);
-        log::info!("工作单 {} 自动套用默认台词库「{}」{} 条", project.id, def.name, n);
+        log::info!(
+            "工作单 {} 自动套用台词库「{}」{} 条（开头类型 {:?}）",
+            project.id,
+            def.name,
+            n,
+            project.hook_type
+        );
     }
 
     let created =
@@ -258,17 +308,69 @@ async fn project_create(param: &RequestParameter) -> Result<Value> {
     Ok(value!(jv(&created)))
 }
 
+/// P1：工作单列表的合规提示计数（口播 + 花字；real 未绑证据也算一条）
+fn effective_industry_pack(
+    project: &AdProject,
+    template: &ScriptTemplate,
+) -> Option<soma_core::workorder::IndustryPack> {
+    project
+        .pack_snapshot
+        .clone()
+        .or_else(|| ad_store::pack_for_template(template).ok().flatten())
+}
+
+fn compliance_alert_count(
+    project: &AdProject,
+    template: &ScriptTemplate,
+    material_count_with_evidence: Option<bool>,
+) -> usize {
+    let policy = project.effective_experience_policy();
+    let pack = effective_industry_pack(project, template);
+    let pack_ref = pack.as_ref();
+    let check = |text: &str| check_copy_compliance_with_pack(text, policy, pack_ref);
+    let mut n = 0usize;
+    if policy == "real"
+        && project.experience_evidence_material_ids.is_empty()
+        && material_count_with_evidence.unwrap_or(true)
+    {
+        n += 1;
+    }
+    for seg in &template.segments {
+        for cf in &seg.copy_fields {
+            if let Some(text) = project.copy_values.get(&cf.key) {
+                if check(text).is_some() {
+                    n += 1;
+                }
+            }
+        }
+        if let Some(ov) = &seg.title_overlay {
+            let mut title_text = ov.text.clone();
+            for (k, v) in project.fact_values.iter().chain(project.copy_values.iter()) {
+                title_text = title_text.replace(&format!("{{{}}}", k), v);
+            }
+            if check(&title_text).is_some() {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
 /// 工作单列表（带状态中文标签与槽位覆盖进度）
 async fn project_list() -> Result<Value> {
     let projects = ad_store::with_ad_store(|s| s.list_projects()).map_err(|e| error!("{}", e))?;
     let mut list: Vec<Value> = Vec::new();
     for p in &projects {
         let (done, total) = ad_store::slot_coverage(&p.id).unwrap_or((0, 0));
+        let alerts = ad_store::effective_template(p)
+            .map(|t| compliance_alert_count(p, &t, Some(true)))
+            .unwrap_or(0);
         list.push(value!({
             "project": jv(p),
             "status_label": ad_store::project_status_label(&p.status),
             "done_slots": done,
             "total_slots": total,
+            "compliance_alerts": alerts,
         }));
     }
     let total = list.len();
@@ -901,6 +1003,22 @@ async fn shotlist_get(param: &RequestParameter) -> Result<Value> {
                 ));
             }
         }
+        // 2026-12-31 二选一口径：视频组所属段全部是双轨段（旁白+提示词）时，视频可选——
+        // 不传则用组内照片走 AI 兜底；拍摄清单不再呈现「6 图 + 6 视频」双倍必交负担
+        let is_dual_seg = |seg_key: &str| -> bool {
+            template
+                .segments
+                .iter()
+                .find(|s| s.key == seg_key)
+                .map(|s| s.seg_type != SEG_TYPE_AI_HOST && s.prompt_template.is_some())
+                .unwrap_or(false)
+        };
+        let video_optional = kind == SLOT_KIND_VIDEO
+            && !group_slots.is_empty()
+            && group_slots.iter().all(|(sk, _, _, _, _)| is_dual_seg(sk));
+        if video_optional {
+            rule_text.push_str("；可选（不传则用照片 AI 生成，二选一）");
+        }
         // 同组只需上传一次；current 取同组任意有素材的最新一条
         let need = 1usize;
         let covered = if group_slots.iter().any(|(_, _, _, _, cur)| cur.is_some()) {
@@ -969,6 +1087,7 @@ async fn shotlist_get(param: &RequestParameter) -> Result<Value> {
             "group": group.clone(),
             "kind": kind.clone(),
             "rule_text": rule_text,
+            "optional": video_optional,
             "need": need,
             "covered": covered,
             "slots": slots_json,
@@ -1194,6 +1313,7 @@ async fn try_generate_copies(
     context_note: &str,
     chapter_aware: bool,
     narration_flow: &str,
+    experience_policy: &str,
     conf: &crate::config::Config,
 ) -> Option<BTreeMap<String, String>> {
     let note = compliance_forbidden_note();
@@ -1205,6 +1325,7 @@ async fn try_generate_copies(
         context_note,
         chapter_aware,
         narration_flow,
+        experience_policy,
         &conf.app,
     )
     .await
@@ -1328,6 +1449,37 @@ async fn copy_preset_save(param: &RequestParameter) -> Result<Value> {
         values: clean_values,
         is_default,
         sort_order,
+        // P0 新字段：保存接口透传可选；未传时走 schema 默认（none / active / 空）
+        narrative_type: param
+            .value
+            .get("narrative_type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        hook_type: param
+            .value
+            .get("hook_type")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
+        evidence_policy: param
+            .value
+            .get("evidence_policy")
+            .and_then(|v| v.as_str())
+            .unwrap_or("none".to_string()),
+        status: param
+            .value
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("active".to_string()),
+        visual_requirements: param
+            .value
+            .get("visual_requirements")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .collect()
+            })
+            .unwrap_or_default(),
         created_at: existing.map(|p| p.created_at).unwrap_or_default(),
         updated_at: String::new(),
     };
@@ -1358,6 +1510,14 @@ async fn copy_apply_preset(param: &RequestParameter) -> Result<Value> {
     if preset.template_id != template.id {
         return Err(error!("该台词库不属于当前工作单的模板"));
     }
+    if preset.status == "deprecated" {
+        return Err(error!("该台词库已停用，请选择启用中的台词库"));
+    }
+    if preset.evidence_policy == "real" && project.effective_experience_policy() != "real" {
+        return Err(error!(
+            "这套台词包含第一人称体验，需要先把工作单的「体验策略」设为「有真实体验」并绑定体验素材"
+        ));
+    }
     let applied = apply_preset_to_project(&mut project, &preset, &template);
     ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
     Ok(value!({
@@ -1385,7 +1545,10 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
     let template = ad_store::effective_template(&project).map_err(|e| error!("{}", e))?;
     // §10.4 M5-a：章节化模板 → 文案 LLM 启用章节规则（同章共用主语/章末留钩子）+ 章节预算校验
     let has_chapters = !template.chapters.is_empty();
-    let narration_note = template.narration_flow.clone().unwrap_or_default();
+    let mut narration_note = template.narration_flow.clone().unwrap_or_default();
+    if let Some(hook) = project.hook_type.as_deref() {
+        narration_note.push_str(soma_core::workorder::hook_type_note(hook));
+    }
 
     // 组装待填字段：manual 受保护/模板指定手写的字段跳过（force 时允许覆盖，用户显式点击 = 放弃手写版本）
     // 元组： (segment_key, copy_key, budget, label, role, perspective)
@@ -1442,6 +1605,8 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
 
     let conf = crate::config::Config::get();
     let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
+    let experience_policy = project.effective_experience_policy().to_string();
+    let pack = effective_industry_pack(&project, &template);
     let facts_json =
         serde_json::to_string(&project.fact_values).unwrap_or_else(|_| "{}".to_string());
     let segments_json = serde_json::to_string(
@@ -1580,6 +1745,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         &context_note,
         has_chapters,
         &narration_note,
+        &experience_policy,
         &conf,
     )
     .await
@@ -1593,6 +1759,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
                 &context_note,
                 has_chapters,
                 &narration_note,
+                &experience_policy,
                 &conf,
             )
             .await
@@ -1623,6 +1790,7 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
                             &context_note,
                             has_chapters,
                             &narration_note,
+                            &experience_policy,
                             &conf,
                         )
                         .await
@@ -1647,13 +1815,19 @@ async fn copy_generate(param: &RequestParameter) -> Result<Value> {
         if text.is_empty() {
             continue;
         }
-        // v1.4.13（2026-12-29 台词库评审）：LLM 草稿也过合规禁词——命中即不保存并提示重试/手改，
-        // 与 prompt 约束形成双保险（prompt 可能被模型忽略）
-        if let Some(w) = find_compliance_violation(&text) {
-            warnings.push(format!(
-                "「{}」生成结果含禁用词「{}」，已跳过未保存（可重试或手改）",
-                label, w
-            ));
+        // 合规双保险（P0 分级）：blocked 命中直接跳过；evidence_required 在当前策略下也跳过
+        if let Some(hit) = check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref()) {
+            let msg = match hit.level {
+                soma_core::workorder::ComplianceLevel::Blocked => format!(
+                    "「{}」生成结果含禁用词「{}」，已跳过未保存（可重试或手改）",
+                    label, hit.term
+                ),
+                soma_core::workorder::ComplianceLevel::EvidenceRequired => format!(
+                    "「{}」含第一人称体验「{}」，当前体验策略为「{}」，已跳过（可重试或改观察式表达）",
+                    label, hit.term, experience_policy
+                ),
+            };
+            warnings.push(msg);
             continue;
         }
         let n = count_copy_chars(&text);
@@ -1787,6 +1961,23 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
     let mut segment_views: Vec<Value> = Vec::new();
     let mut blockers: Vec<String> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
+    let experience_policy = project.effective_experience_policy().to_string();
+    let pack = effective_industry_pack(&project, &template);
+    // P0：体验策略与证据（real 必须有可用视频素材）
+    if experience_policy == "real" {
+        if project.experience_evidence_material_ids.is_empty() {
+            blockers.push("体验策略为「有真实体验」，请先绑定体验素材".to_string());
+        } else {
+            for mid in &project.experience_evidence_material_ids {
+                let ok = materials.iter().any(|m| {
+                    m.id == *mid && m.validation.status != VALIDATION_REJECT
+                });
+                if !ok {
+                    blockers.push(format!("绑定的体验素材 {} 不存在或不可用，请重新选择", mid));
+                }
+            }
+        }
+    }
 
     // §10.2：分镜台顺序与文案/渲染共用 ordered_segments（章节→shot_no→数组序）
     let ordered = ordered_segments(&template);
@@ -1821,6 +2012,26 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
                     cf.char_budget.unwrap_or(0)
                 ));
             }
+            // P0：体验声明/合规检查（unknown 存量单只提醒，其余策略开始合成会被拦截）
+            if let Some(hit) =
+                check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
+            {
+                let msg = match hit.level {
+                    soma_core::workorder::ComplianceLevel::Blocked => format!(
+                        "段「{}」文案「{}」含禁用词「{}」，开始合成会被拦截",
+                        seg.title, cf.label, hit.term
+                    ),
+                    soma_core::workorder::ComplianceLevel::EvidenceRequired => format!(
+                        "段「{}」文案「{}」含第一人称体验「{}」，当前体验策略为「{}」",
+                        seg.title, cf.label, hit.term, experience_policy
+                    ),
+                };
+                if experience_policy == "unknown" {
+                    warnings.push(format!("{}（存量单未设置体验策略，仅提醒）", msg));
+                } else {
+                    blockers.push(msg);
+                }
+            }
             if text.is_empty() && seg.seg_type == SEG_TYPE_AI_HOST {
                 blockers.push(format!(
                     "段「{}」台词「{}」未填写，AI 生成会缺台词",
@@ -1839,6 +2050,47 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             }));
         }
 
+        // P0：花字/标题同样受体验与合规约束（此前只查 copy_values）
+        if let Some(ov) = &seg.title_overlay {
+            let mut title_text = ov.text.clone();
+            for (k, v) in project.fact_values.iter().chain(project.copy_values.iter()) {
+                title_text = title_text.replace(&format!("{{{}}}", k), v);
+            }
+            if let Some(hit) =
+                check_copy_compliance_with_pack(&title_text, &experience_policy, pack.as_ref())
+            {
+                let msg = format!(
+                    "段「{}」花字「{}」命中{}「{}」",
+                    seg.title,
+                    title_text,
+                    match hit.level {
+                        soma_core::workorder::ComplianceLevel::Blocked => "禁用词",
+                        soma_core::workorder::ComplianceLevel::EvidenceRequired => "体验声明",
+                    },
+                    hit.term
+                );
+                if experience_policy == "unknown" {
+                    warnings.push(format!("{}（存量单未设置体验策略，仅提醒）", msg));
+                } else {
+                    blockers.push(msg);
+                }
+            }
+        }
+
+        // 双轨段（v1.3.0）：画面「上传实拍视频」或「补齐 AI 参考照片」二选一（与
+        // soma-core check_readiness 同语义）。2026-12-31 整改：此前分镜台逐槽 blockers
+        // 无条件要求每槽都有素材，与 readiness 的二选一互相矛盾——已传实拍视频的
+        // 双轨段，缺失的照片槽降级为警告（AI 路径仍可用实拍兜底）。
+        let dual_track = seg.seg_type != SEG_TYPE_AI_HOST && seg.prompt_template.is_some();
+        let has_live = seg.material_slots.iter().any(|s| {
+            s.kind == SLOT_KIND_VIDEO
+                && materials.iter().any(|m| {
+                    m.segment_key == seg.key
+                        && m.slot_code == s.code
+                        && m.validation.status != VALIDATION_REJECT
+                })
+        });
+
         // 槽位当前版本素材（与拍摄清单同口径：最新一条非拒收）
         let mut slots_json: Vec<Value> = Vec::new();
         for slot in &seg.material_slots {
@@ -1850,7 +2102,14 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
                 slot.kind == SLOT_KIND_PHOTO,
             );
             if cur.is_none() {
-                blockers.push(format!("段「{}」槽位「{}」缺素材", seg.title, slot.label));
+                if dual_track && has_live && slot.kind == SLOT_KIND_PHOTO {
+                    warnings.push(format!(
+                        "段「{}」槽位「{}」未上传照片（已有实拍视频，走实拍兜底，可不传）",
+                        seg.title, slot.label
+                    ));
+                } else {
+                    blockers.push(format!("段「{}」槽位「{}」缺素材", seg.title, slot.label));
+                }
             }
             let warn_unapproved = cur
                 .as_ref()
@@ -1885,16 +2144,8 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
         });
 
         // AI 段就绪状态；双轨旁白段（v1.3.0）AI 未就绪但已有实拍时不阻塞
-        let dual_track = seg.seg_type != SEG_TYPE_AI_HOST && seg.prompt_template.is_some();
+        // （dual_track / has_live 已在槽位检查前计算，此处复用）
         if seg.seg_type == SEG_TYPE_AI_HOST || dual_track {
-            let has_live = seg.material_slots.iter().any(|s| {
-                s.kind == SLOT_KIND_VIDEO
-                    && materials.iter().any(|m| {
-                        m.segment_key == seg.key
-                            && m.slot_code == s.code
-                            && m.validation.status != VALIDATION_REJECT
-                    })
-            });
             match record {
                 Some(r) if r.status == SEG_STATUS_READY => {}
                 Some(r) if r.status == SEG_STATUS_GENERATING => {
@@ -1960,6 +2211,80 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             "shot_transition": jv(&seg.shot_transition),
             "camera_motion": jv(&seg.camera_motion),
         }));
+    }
+
+    // P1 声画/功能检查（只警告，不阻塞）：价格数字、号召话术分布、结尾人物出镜、体验句配空镜
+    let digit_re = regex::Regex::new(r"\d").ok();
+    let price_cue = |sg: &soma_core::workorder::TemplateSegment| -> bool {
+        sg.copy_fields.iter().any(|c| c.key.contains("price"))
+            || sg
+                .title_overlay
+                .as_ref()
+                .map(|o| o.text.contains("price_info") || o.text.contains("price"))
+                .unwrap_or(false)
+    };
+    let person_hint = |sg: &soma_core::workorder::TemplateSegment| -> bool {
+        sg.seg_type == SEG_TYPE_AI_HOST
+            || sg.material_slots.iter().any(|sl| {
+                ["人物", "主角", "出镜", "口播", "顾问", "主播"]
+                    .iter()
+                    .any(|k| sl.label.contains(k))
+            })
+    };
+    let mut cta_segs: Vec<String> = Vec::new();
+    for (i, seg) in ordered.iter().enumerate() {
+        let text = seg
+            .copy_fields
+            .iter()
+            .filter_map(|cf| project.copy_values.get(&cf.key))
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .collect::<Vec<_>>()
+            .join("，");
+        if text.is_empty() {
+            continue;
+        }
+        // 价格数字只应出现在有价格花字/价格字段的段
+        if !price_cue(seg) {
+            if let Some(re) = &digit_re {
+                if re.is_match(&text) {
+                    warnings.push(format!(
+                        "段「{}」口播含数字，但本段不是价格段（无价格花字），可能与其他段口径不一致",
+                        seg.title
+                    ));
+                }
+            }
+        }
+        // 号召话术统计
+        if ["预约", "咨询", "私信", "点击下方", "到店了解", "到店咨询"]
+            .iter()
+            .any(|w| text.contains(w))
+        {
+            cta_segs.push(seg.title.clone());
+        }
+        // 体验句不应配空镜/无人段（real 策略下）
+        if experience_policy == "real"
+            && check_copy_compliance_with_pack(&text, "none", pack.as_ref()).is_some()
+            && !person_hint(seg)
+        {
+            warnings.push(format!(
+                "段「{}」有第一人称体验，但该段没有人物出镜槽位，画面可能支撑不住",
+                seg.title
+            ));
+        }
+        // 末镜 CTA 建议有人物
+        if i + 1 == ordered.len() && !person_hint(seg) {
+            warnings.push(format!(
+                "结尾段「{}」没有人物出镜槽位，号召口播可能落在空镜上",
+                seg.title
+            ));
+        }
+    }
+    if cta_segs.len() > 1 {
+        warnings.push(format!(
+            "号召/邀请话术出现在多段（{}），建议只保留结尾段",
+            cta_segs.join("、")
+        ));
     }
 
     for m in &missing {
@@ -2047,6 +2372,14 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
                 "name": p.name,
                 "note": p.note,
                 "is_default": p.is_default,
+                "narrative_type": p.narrative_type,
+                "hook_type": p.hook_type,
+                "evidence_policy": p.evidence_policy,
+                "status": p.status,
+                "visual_requirements": p.visual_requirements,
+                "fact_dependencies": soma_core::workorder::preset_fact_dependencies(p)
+                    .into_iter()
+                    .collect::<Vec<String>>(),
                 "values": values,
             })
         })
@@ -2062,6 +2395,20 @@ async fn storyboard_get(param: &RequestParameter) -> Result<Value> {
             "aspect_ratio": project.effective_aspect_ratio().to_string(),
             "video_quality": project.effective_video_quality().to_string(),
             "chapters": chapter_views,
+            "experience_policy": experience_policy.clone(),
+            "experience_evidence_material_ids": project.experience_evidence_material_ids.clone(),
+            "hook_type": project.hook_type.clone(),
+            "pack": project
+                .pack_snapshot
+                .as_ref()
+                .map(|p| serde_json::json!({
+                    "id": p.id,
+                    "name": p.name,
+                    "version": p.version,
+                    "industry": p.industry,
+                }))
+                .map(|v| v.to_value())
+                .unwrap_or(Value::Null),
             "visual_style": jv(&template.visual_style),
             "narration_flow": jv(&template.narration_flow),
             "segments": segment_views,
@@ -2186,6 +2533,52 @@ async fn segment_generate(param: &RequestParameter) -> Result<Value> {
 
 // ===== M3：成片渲染与验收 =====
 
+/// 更新体验声明策略与证据（P0）：none|observed|real；real 必须绑定本项目已通过校验的视频素材
+async fn project_update_experience(param: &RequestParameter) -> Result<Value> {
+    let id = param.value.get_def_string("project_id", "");
+    let policy = param.value.get_def_string("policy", "");
+    if !["none", "observed", "real"].contains(&policy.as_str()) {
+        return Err(error!("体验策略只能是 none / observed / real"));
+    }
+    let mut project = ad_store::with_ad_store(|s| s.get_project(&id))
+        .map_err(|e| error!("{}", e))?
+        .ok_or_else(|| error!("工作单 {} 不存在", id))?;
+    let mut evidence: Vec<String> = Vec::new();
+    if let Some(arr) = param.value.get("evidence_material_ids").and_then(|v| v.as_array()) {
+        for v in arr {
+            if let Some(s) = v.as_str() {
+                if !s.trim().is_empty() {
+                    evidence.push(s.trim().to_string());
+                }
+            }
+        }
+    }
+    if policy == "real" {
+        if evidence.is_empty() {
+            return Err(error!("选择「有真实体验」时必须绑定至少 1 条体验素材"));
+        }
+        let materials = ad_store::with_ad_store(|s| s.list_materials(&id))
+            .map_err(|e| error!("{}", e))?;
+        for mid in &evidence {
+            // 体验证据允许照片或视频：服务过程照同样能证明体验；只排除拒收/不存在
+            let ok = materials.iter().any(|m| {
+                m.id == *mid && m.validation.status != VALIDATION_REJECT
+            });
+            if !ok {
+                return Err(error!("体验素材 {} 不存在或已被拒收", mid));
+            }
+        }
+    } else {
+        evidence.clear();
+    }
+    project.experience_policy = policy;
+    project.experience_evidence_material_ids = evidence;
+    ad_store::with_ad_store(|s| s.update_project(&project)).map_err(|e| error!("{}", e))?;
+    Ok(value!({
+        "project": jv(&project),
+    }))
+}
+
 /// 超预算文案自动对齐（2026-12-31）
 ///
 /// 触发条件：文案**非人工手写**（meta != manual）且超过硬闸门（预算×1.15，向下取整）。
@@ -2210,6 +2603,8 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
     };
     let conf = crate::config::Config::get();
     let provider = conf.app.app.llm_provider.as_deref().unwrap_or("openai");
+    let experience_policy = project.effective_experience_policy().to_string();
+    let pack = effective_industry_pack(&project, &template);
     let has_chapters = !template.chapters.is_empty();
 
     struct FixTarget {
@@ -2244,7 +2639,10 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
                 .unwrap_or_else(|| (seg.target_duration_secs * 4.5) as u32);
             let hard_limit =
                 (budget as f64 * adrender::COPY_HARD_LIMIT).floor() as usize;
-            if count_copy_chars(&text) > hard_limit {
+            let compliance_hit = experience_policy != "unknown"
+                && check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
+                    .is_some();
+            if count_copy_chars(&text) > hard_limit || compliance_hit {
                 targets.push(FixTarget {
                     key: cf.key.clone(),
                     seg_key: seg.key.clone(),
@@ -2319,7 +2717,10 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
         .collect::<Vec<_>>()
         .join("
 ");
-    let narration = template.narration_flow.clone().unwrap_or_default();
+    let mut narration = template.narration_flow.clone().unwrap_or_default();
+    if let Some(hook) = project.hook_type.as_deref() {
+        narration.push_str(soma_core::workorder::hook_type_note(hook));
+    }
 
     let mut map = match try_generate_copies(
         provider,
@@ -2328,6 +2729,7 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
         &context_note,
         has_chapters,
         &narration,
+        &experience_policy,
         &conf,
     )
     .await
@@ -2348,8 +2750,18 @@ async fn auto_fix_over_budget_copy(project_id: &str) -> (Vec<String>, Vec<String
             Some(t) if !t.trim().is_empty() => t.trim().to_string(),
             _ => continue,
         };
-        if find_compliance_violation(&text).is_some() {
-            notes.push(format!("「{}」自动重生成命中禁用词，已跳过", t.label));
+        if let Some(hit) =
+            check_copy_compliance_with_pack(&text, &experience_policy, pack.as_ref())
+        {
+            notes.push(format!(
+                "「{}」自动重生成仍含{}「{}」，已跳过",
+                t.label,
+                match hit.level {
+                    soma_core::workorder::ComplianceLevel::Blocked => "禁用词",
+                    soma_core::workorder::ComplianceLevel::EvidenceRequired => "体验声明",
+                },
+                hit.term
+            ));
             continue;
         }
         p.copy_values.insert(t.key.clone(), text);

@@ -127,7 +127,7 @@ fn generate_scene_video_sync(
             soma_stock::aivideo::poll_until_done(provider.as_ref(), &ai_task_id, 300, 3).await?;
 
         match status {
-            soma_stock::aivideo::VideoGenStatus::Success { video_urls } => {
+            soma_stock::aivideo::VideoGenStatus::Success { video_urls, .. } => {
                 if let Some(url) = video_urls.first() {
                     provider.download_video(url, &output_path_clone).await?;
                     Ok(output_path_clone)

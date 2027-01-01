@@ -273,15 +273,24 @@ fn generate_one(
             &out_dir,
             timeout_secs,
         ) {
-            Ok(video_path) => {
+            Ok((video_path, credits)) => {
                 // 成本流水：Vidu 段生成成功记一笔（失败任务 Vidu 侧不扣积分，不记）。
-                // 积分口径与成本闸门预估一致（ad_ai_credit_per_segment），预估/实耗可对账
+                // 积分口径：API 实耗 credits 优先（2026-12-31 起，查询生成物接口透传）；
+                // 缺失（提供商未透传）回退配置单价 ad_ai_credit_per_segment，预估/实耗仍可对账
                 let conf = crate::config::Config::get();
-                let unit = conf.app.app.ad_ai_credit_per_segment.unwrap_or(0).max(0);
+                let (unit, credit_source) = match credits {
+                    Some(c) if c > 0 => (c, "vidu_api"),
+                    _ => (
+                        conf.app.app.ad_ai_credit_per_segment.unwrap_or(0).max(0),
+                        "config_fallback",
+                    ),
+                };
                 let detail = serde_json::json!({
                     "model": conf.app.app.vidu_video_model.clone().unwrap_or_else(|| "viduq3-turbo".into()),
                     "duration_secs": duration,
                     "attempt": attempt,
+                    "credits": unit,
+                    "credit_source": credit_source,
                     "video_path": video_path,
                 });
                 if let Err(e) = ad_store::with_ad_store(|s| {
@@ -355,7 +364,7 @@ fn generate_attempt(
     quality: &str,
     out_dir: &PathBuf,
     timeout_secs: u64,
-) -> Result<String, SomaError> {
+) -> Result<(String, Option<i64>), SomaError> {
     let conf = crate::config::Config::get();
     let provider = soma_stock::aivideo::create_provider("vidu", &conf.app)?;
     let params = soma_stock::aivideo::VideoGenParams {
@@ -403,14 +412,18 @@ fn generate_attempt(
     ))??;
 
     match status {
-        soma_stock::aivideo::VideoGenStatus::Success { video_urls } => {
+        soma_stock::aivideo::VideoGenStatus::Success { video_urls, credits } => {
             let url = video_urls
                 .first()
                 .ok_or_else(|| SomaError::VideoGen("生成成功但未返回视频地址".into()))?;
             std::fs::create_dir_all(out_dir).map_err(SomaError::Io)?;
             let save_path = out_dir.join("video.mp4").to_string_lossy().to_string();
             bridge(provider.download_video(url, &save_path))??;
-            Ok(save_path)
+            if let Some(c) = credits {
+                // Vidu 查询生成物接口返回实耗积分，日志留痕便于与平台账单对账
+                log::info!("Vidu 段 {}/{} 生成完成（实耗 {} 积分）", project_id, segment_key, c);
+            }
+            Ok((save_path, credits))
         }
         soma_stock::aivideo::VideoGenStatus::Failed { message } => {
             Err(SomaError::VideoGen(format!("Vidu 生成失败: {}", message)))

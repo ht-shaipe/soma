@@ -108,6 +108,9 @@ export interface AdProject {
   accepted_by?: string | null
   accepted_at?: string | null
   accept_rounds?: number
+  /** P0：体验声明策略（unknown|none|observed|real） */
+  experience_policy?: string
+  experience_evidence_material_ids?: string[]
 }
 
 export interface ProjectListItem {
@@ -115,6 +118,8 @@ export interface ProjectListItem {
   status_label: string
   done_slots: number
   total_slots: number
+  /** P1：口播/花字合规提示数（0 = 无） */
+  compliance_alerts?: number
 }
 
 export interface ProjectDetail {
@@ -438,6 +443,11 @@ export interface StoryboardData {
   visual_style?: VisualStyle | null
   /** §10：整片叙述要求 */
   narration_flow?: string | null
+  /** P0：体验策略与证据 */
+  experience_policy?: string
+  experience_evidence_material_ids?: string[]
+  /** P1：开头类型（scene|need|detail|curiosity|price） */
+  hook_type?: string | null
 }
 
 /** M2：storyboard_get 返回结构 */
@@ -465,6 +475,11 @@ export interface CopyPreset {
   values: Record<string, string>
   is_default: boolean
   sort_order: number
+  narrative_type?: string | null
+  hook_type?: string | null
+  evidence_policy?: 'none' | 'real'
+  status?: 'active' | 'draft' | 'deprecated'
+  visual_requirements?: string[]
   created_at?: string
   updated_at?: string
 }
@@ -476,6 +491,11 @@ export interface StoryboardPreset {
   note: string
   is_default: boolean
   values: Record<string, string>
+  narrative_type?: string | null
+  hook_type?: string | null
+  evidence_policy?: 'none' | 'real'
+  status?: 'active' | 'draft' | 'deprecated'
+  visual_requirements?: string[]
 }
 
 /** v5.6：成本汇总（积分口径，与成本闸门预估同口径可对账） */
@@ -710,4 +730,20 @@ export function updatePublish(payload: {
   publish_url?: string
 }) {
   return api.post('/adwork/publish_update', payload).then(extractData<{ publish: AdPublish }>)
+}
+
+
+/** P0：更新体验声明策略与证据素材（policy=real 时必须绑定视频素材） */
+export function updateExperience(
+  projectId: string,
+  policy: 'none' | 'observed' | 'real',
+  evidenceMaterialIds: string[] = []
+) {
+  return api
+    .post('/adwork/project_update_experience', {
+      project_id: projectId,
+      policy,
+      evidence_material_ids: evidenceMaterialIds,
+    })
+    .then(extractData<{ project: AdProject }>)
 }

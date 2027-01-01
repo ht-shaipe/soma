@@ -145,6 +145,45 @@
       </div>
     </el-card>
 
+    <!-- P0：体验声明策略（全局）——影响台词能否使用第一人称体验 -->
+    <el-card v-if="project" class="experience-card">
+      <template #header>
+        <div class="section-header">
+          <span class="section-title">这次视频的体验说明</span>
+        </div>
+      </template>
+      <div class="experience-row">
+        <el-radio-group v-model="experiencePolicy" :disabled="savingExperience" @change="saveExperience">
+          <el-radio-button value="none">没有体验过</el-radio-button>
+          <el-radio-button value="observed">只看到环境/介绍</el-radio-button>
+          <el-radio-button value="real">有真实体验</el-radio-button>
+        </el-radio-group>
+      </div>
+      <div v-if="experiencePolicy === 'real'" class="experience-row">
+        <el-select
+          v-model="evidenceIds"
+          multiple
+          filterable
+          :placeholder="'选择能证明体验的照片/视频素材（可多选）'"
+          style="width: 100%; max-width: 520px"
+          @change="saveExperience"
+        >
+          <el-option
+            v-for="m in evidenceOptions"
+            :key="m.id"
+            :label="`${m.kind === 'video' ? '视频' : '照片'}：${m.original_name}`"
+            :value="m.id"
+          />
+        </el-select>
+      </div>
+      <div v-if="experiencePolicy === 'real' && evidenceOptions.length === 0" class="fact-hint experience-empty">
+        还没有可用素材：请先在上方槽位上传体验照片或视频，或改用「只看到环境/介绍」。
+      </div>
+      <div class="fact-hint">
+        没有体验过时，台词只会介绍产品/门店信息，不会写“我用了/我吃了/回购”等第一人称体验。
+      </div>
+    </el-card>
+
     <!-- 事实字段：按段填写（文案只做事实，不做文案） -->
     <el-card v-if="factSegments.length > 0" id="fact-section" class="fact-card">
       <template #header>
@@ -222,6 +261,7 @@ import {
   reuseMaterial,
   setSlotNote,
   submitFeedback,
+  updateExperience,
   updateFacts,
   uploadSlotMaterial,
   type AdProject,
@@ -244,6 +284,14 @@ const materials = ref<ProjectMaterial[]>([])
 const missing = ref<string[]>([])
 const shotlist = ref<ShotlistItem[]>([])
 const factValues = ref<Record<string, string>>({})
+const experiencePolicy = ref<'none' | 'observed' | 'real'>('none')
+const evidenceIds = ref<string[]>([])
+const savingExperience = ref(false)
+const evidenceOptions = computed(() =>
+  materials.value
+    .filter((m) => m.validation.status !== 'reject')
+    .sort((a, b) => (a.kind === 'video' ? -1 : 1) - (b.kind === 'video' ? -1 : 1))
+)
 const savingFacts = ref(false)
 const uploading = ref('')
 const reusing = ref('')
@@ -282,6 +330,9 @@ async function load() {
     materials.value = detail.materials ?? []
     missing.value = detail.missing ?? []
     factValues.value = { ...(detail.project.fact_values ?? {}) }
+    const pol = detail.project.experience_policy
+    experiencePolicy.value = pol === 'observed' || pol === 'real' ? pol : 'none'
+    evidenceIds.value = [...(detail.project.experience_evidence_material_ids ?? [])]
     await reloadShotlist()
   } catch (e) {
     ElMessage.error(`加载失败：${(e as Error).message}`)
@@ -511,6 +562,24 @@ async function editSlotNote(slot: ShotlistSlot) {
     ElMessage.success(remark ? t('adWork.noteSaved') : t('adWork.noteCleared'))
   } catch (e) {
     ElMessage.error(`${t('adWork.noteFailed')}：${(e as Error).message}`)
+  }
+}
+
+/** P0：保存体验策略与证据（real 必须至少一条视频素材） */
+async function saveExperience() {
+  if (experiencePolicy.value === 'real' && evidenceIds.value.length === 0) {
+    ElMessage.warning('选择「有真实体验」时，请先上传并勾选至少一条体验视频')
+    return
+  }
+  savingExperience.value = true
+  try {
+    const res = await updateExperience(projectId.value, experiencePolicy.value, evidenceIds.value)
+    project.value = res.project
+    ElMessage.success('体验说明已保存')
+  } catch (e) {
+    ElMessage.error(`保存失败：${(e as Error).message}`)
+  } finally {
+    savingExperience.value = false
   }
 }
 
@@ -898,5 +967,17 @@ function validationLabel(status: string) {
   .status-text {
     font-size: 12px;
   }
+}
+
+.experience-card {
+  margin-bottom: 16px;
+}
+
+.experience-row {
+  margin-bottom: 8px;
+}
+
+.experience-empty {
+  color: var(--el-color-warning);
 }
 </style>

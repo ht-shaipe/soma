@@ -12,6 +12,12 @@
             <el-tag v-if="storyboard.aspect_ratio" size="small" effect="plain" class="ratio-tag">
               {{ t('adStoryboard.aspectLabel') }} {{ storyboard.aspect_ratio }}
             </el-tag>
+            <el-tag size="small" effect="plain" :type="experienceTagType">
+              {{ experienceLabel }}
+            </el-tag>
+            <el-tag v-if="storyboard.hook_type" size="small" effect="plain">
+              开头：{{ hookLabel }}
+            </el-tag>
             <el-select
               :model-value="videoQuality"
               size="small"
@@ -763,11 +769,15 @@
           <div class="preset-head">
             <span class="preset-name">{{ p.name }}</span>
             <el-tag v-if="p.is_default" size="small" type="success">默认</el-tag>
+            <el-tag v-if="p.evidence_policy === 'real'" size="small" type="warning">需真实体验</el-tag>
+            <el-tag v-if="p.status === 'deprecated'" size="small" type="info">已停用</el-tag>
             <span class="preset-note">{{ p.note }}</span>
             <el-button
               type="primary"
               size="small"
               :loading="applyingPreset === p.id"
+              :disabled="!canApplyPreset(p)"
+              :title="presetDisabledReason(p)"
               @click="applyPreset(p)"
             >
               套用这套
@@ -1138,6 +1148,54 @@ async function aiCopyOne(seg: StoryboardSegmentView) {
 const presetDialogVisible = ref(false)
 const applyingPreset = ref('')
 const presetList = computed(() => detail.value?.presets ?? [])
+const experiencePolicy = computed(() => storyboard.value.experience_policy ?? 'unknown')
+const experienceLabel = computed(() => {
+  switch (experiencePolicy.value) {
+    case 'real':
+      return '体验：有真实体验'
+    case 'observed':
+      return '体验：仅观察/介绍'
+    case 'none':
+      return '体验：无体验'
+    default:
+      return '体验：未设置'
+  }
+})
+const hookLabel = computed(() => {
+  switch (storyboard.value.hook_type) {
+    case 'scene':
+      return '场景'
+    case 'need':
+      return '需求'
+    case 'detail':
+      return '细节'
+    case 'curiosity':
+      return '好奇'
+    case 'price':
+      return '价格'
+    default:
+      return storyboard.value.hook_type ?? ''
+  }
+})
+const experienceTagType = computed(() =>
+  experiencePolicy.value === 'real'
+    ? 'success'
+    : experiencePolicy.value === 'none'
+      ? 'info'
+      : 'warning'
+)
+function canApplyPreset(p: StoryboardPreset) {
+  if (p.status === 'deprecated') return false
+  if (p.evidence_policy === 'real' && experiencePolicy.value !== 'real') return false
+  return true
+}
+function presetDisabledReason(p: StoryboardPreset) {
+  if (p.status === 'deprecated') return '该台词库已停用'
+  if (p.evidence_policy === 'real' && experiencePolicy.value !== 'real') {
+    return '需先在采集页把体验说明设为「有真实体验」并绑定素材'
+  }
+  return ''
+}
 /** 整单台词字段清单（跨段去重，带字数预算）——台词库预览按此顺序展示 */
 const allCopyFields = computed(() => {
   const seen = new Set<string>()

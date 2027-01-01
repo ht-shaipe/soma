@@ -19,6 +19,15 @@
       <el-table-column label="状态" width="120">
         <template #default="{ row }">
           <el-tag :type="statusTagType(row.project.status)" size="small">{{ row.status_label }}</el-tag>
+          <el-tooltip
+            v-if="row.compliance_alerts > 0"
+            content="口播/花字含体验声明或违规词，进入分镜台查看"
+            placement="top"
+          >
+            <el-tag type="danger" size="small" class="compliance-tag">
+              合规 {{ row.compliance_alerts }}
+            </el-tag>
+          </el-tooltip>
         </template>
       </el-table-column>
       <el-table-column label="素材进度" width="180">
@@ -602,5 +611,9 @@ function formatTime(iso: string) {
 }
 .preset-token {
   margin-right: 4px;
+}
+
+.compliance-tag {
+  margin-left: 4px;
 }
 </style>

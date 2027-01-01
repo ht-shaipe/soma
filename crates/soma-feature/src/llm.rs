@@ -322,6 +322,7 @@ pub async fn generate_ad_copies(
         "",
         false,
         "",
+        "none",
         conf,
     )
     .await
@@ -340,6 +341,7 @@ pub async fn generate_ad_copies_with_context(
     context_note: &str,
     chapter_aware: bool,
     narration_flow: &str,
+    experience_policy: &str,
     conf: &AppConfig,
 ) -> Result<String, SomaError> {
     let endpoint = resolve_text_model(Some(provider), conf);
@@ -354,6 +356,7 @@ pub async fn generate_ad_copies_with_context(
     } else {
         ""
     };
+    let experience_note = soma_core::workorder::experience_policy_note(experience_policy);
     let sys_msg = format!(
         // 2026-12-31 拼接感整改第一步：任务定义从「每段一句独立卖点」改为「连贯叙述按段切分」，
         // 新增规则 4（承接前一段话头）；规则 5-7 原样顺延（原 4-6），合规约束一字未动。
@@ -379,8 +382,10 @@ pub async fn generate_ad_copies_with_context(
             禁用「买」「下单」「抢购」「限时」「立减」等硬广词，不得承诺效果；\
             各段文案功能不得重复：号召/邀请话术只出现在 perspective 指明为号召的段落，其他段落不得出现号召话术\n\
          8. 禁止预告式元叙述：不得出现「后面说」「接下来讲」「等下告诉你」「最后再说」这类            对本段之外内容的预告；段落之间靠自然承接词衔接，不靠「预告下一段」来连接。            每段只讲 label 指定的一件事，不得提前替下一段把它的内容说完            （分段若给出 next_function，本段严禁涉及该功能的内容）
-         9. 全部使用中文{}",
+         9. 体验声明约束（全局策略，优先级高于承接与字数）{}\n\
+         10. 全部使用中文{}",
         chapter_rules,
+        experience_note,
         forbidden_note
     );
     let user_msg = format!(

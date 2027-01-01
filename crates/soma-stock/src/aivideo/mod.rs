@@ -40,7 +40,9 @@ pub struct VideoGenParams {
 #[derive(Debug, Clone)]
 pub enum VideoGenStatus {
     Processing,
-    Success { video_urls: Vec<String> },
+    /// credits：该任务实耗积分（Vidu 查询生成物接口透传；其他提供商 None=未知）。
+    /// 2026-12-31 新增：adwork 成本台账此前记 0（无单价配置），现改用 API 实耗积分记账
+    Success { video_urls: Vec<String>, credits: Option<i64> },
     Failed { message: String },
 }
 

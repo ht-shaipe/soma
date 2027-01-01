@@ -67,6 +67,7 @@ impl AiVideoProvider for ZhipuVideo {
         if result.is_success() {
             Ok(VideoGenStatus::Success {
                 video_urls: result.video_urls,
+                credits: None,
             })
         } else if result.is_failed() {
             Ok(VideoGenStatus::Failed {

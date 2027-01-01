@@ -1,0 +1,1708 @@
+{
+  "copy_presets": [
+    {
+      "created_at": "",
+      "id": "t1_preset_default",
+      "is_default": true,
+      "name": "痛点开场·默认",
+      "note": "痛点→产品→体验→到店四段连续叙述（T1 默认套）",
+      "sort_order": 1,
+      "template_id": "t1_product_ad",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "想试的姐妹，{cta_type}就行，到店还能先体验。",
+        "experience_copy": "敷的时候服帖，揭下来脸上水润，第二天上妆更服帖。",
+        "pain_hook": "{pain_scene}？最近在试{product_name}，说说感受。",
+        "product_pitch": "这瓶{product_name}，膜布服帖，精华不黏腻。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t7_preset_hook_answer",
+      "is_default": true,
+      "name": "闺蜜好奇·默认",
+      "note": "朋友好奇发问、主角自然分享——最贴近样片节奏，开单默认套",
+      "sort_order": 1,
+      "template_id": "t7_store_traffic",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "想试的朋友，{cta_type}就行。",
+        "friend_hook": "你最近状态咋这么好？",
+        "lead_reply": "一直在用{product_name}，{care_focus}。",
+        "product_pitch": "就是这瓶，{care_focus}。",
+        "store_guide": "店里有顾问一对一，教你怎么选。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t7_preset_contrast",
+      "is_default": false,
+      "name": "惊讶反差·短平快",
+      "note": "闺蜜窥探式开场，口语快节奏，适合刷量投放",
+      "sort_order": 2,
+      "template_id": "t7_store_traffic",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "心动的，{cta_type}吧。",
+        "friend_hook": "你这是换了啥好东西？",
+        "lead_reply": "最近在用{product_name}，{care_focus}。",
+        "product_pitch": "回购的第二瓶，{care_focus}。",
+        "store_guide": "店里能上手试，顾问会讲清用法。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t7_preset_pain",
+      "is_default": false,
+      "name": "探秘好奇·产品指向",
+      "note": "朋友对主角手里的产品好奇，直接问产品，不涉及状态改善",
+      "sort_order": 3,
+      "template_id": "t7_store_traffic",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "想要的直接{cta_type}。",
+        "friend_hook": "你刚才拿的是什么？",
+        "lead_reply": "最近在用的{product_name}，{care_focus}。",
+        "product_pitch": "日常就靠它，{care_focus}。",
+        "store_guide": "不清楚的，现场顾问会耐心答疑。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t7_preset_store",
+      "is_default": false,
+      "name": "常跑门店·跟风种草",
+      "note": "从「总往店里跑」切入，突出新客低门槛到店体验",
+      "sort_order": 4,
+      "template_id": "t7_store_traffic",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "想体验的，{cta_type}就行。",
+        "friend_hook": "咋老往这家店跑？",
+        "lead_reply": "去店里用{product_name}，{care_focus}。",
+        "product_pitch": "店里同款，{care_focus}。",
+        "store_guide": "第一次来，也能先体验再决定。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t7_preset_overtime",
+      "is_default": false,
+      "name": "加班不显累·故事版",
+      "note": "加班党的反差剧情：天天加班却看不出一丝疲态",
+      "sort_order": 5,
+      "template_id": "t7_store_traffic",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "天天加班的姐妹，{cta_type}试试。",
+        "friend_hook": "天天加班咋不显累？",
+        "lead_reply": "下班也在用{product_name}，{care_focus}。",
+        "product_pitch": "外出也带着它，{care_focus}。",
+        "store_guide": "店里环境干净，顾问还会教正确用法。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t8_preset_avoid_pitfalls",
+      "is_default": false,
+      "name": "避雷探店·默认（v2，未适配章节承接）",
+      "note": "达人替观众避雷踩点，代入感强；未适配章节承接（v2 口径，预算与 v3 不同），仅作对照",
+      "sort_order": 1,
+      "template_id": "t8_beauty_visit",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "整体体验挺舒服，想试试的{cta_type}就行。",
+        "enter_narration": "跟着我进去看看环境。",
+        "price_pitch": "明码标价，没有别的套路。",
+        "quality_pitch": "用的都是{quality_claim}。",
+        "treatment_desc1": "{treatment_name}用品摆放得清清楚楚。",
+        "visit_hook": "路过一家皮肤管理店，听说人气挺高，进去帮大家看看。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t8_preset_avoid_pitfalls_v3",
+      "is_default": true,
+      "name": "避雷探店·章节承接（v3）",
+      "note": "三章六镜连续叙述版：进店→用品→护理区→价格→收尾，句句承接（v3 默认）",
+      "sort_order": 0,
+      "template_id": "t8_beauty_visit",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "价格都写明白了，想了解的{cta_type}",
+        "enter_narration": "进来之后先看看前台和环境。",
+        "price_pitch": "护理区也看了，说下价格。",
+        "quality_pitch": "环境不错，{quality_claim}，细节到位。",
+        "treatment_desc1": "护理区干净，{treatment_name}也专业。",
+        "visit_hook": "路过一家美肤店，带你们进去看看。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t8_preset_price_hook",
+      "is_default": false,
+      "name": "价格悬念·值不值",
+      "note": "达人帮观众判断值不值，价格拆解感强；未适配章节承接（v2 口径，预算与 v3 不同），仅作对照",
+      "sort_order": 2,
+      "template_id": "t8_beauty_visit",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "看下来确实明码标价，心动的{cta_type}就行。",
+        "enter_narration": "跟着我进去看看。",
+        "price_pitch": "价目表上写着呢，明码标价。",
+        "quality_pitch": "{quality_claim}，用得放心。",
+        "treatment_desc1": "{treatment_name}的护理用品都看得见。",
+        "visit_hook": "都说他家价格实在，今天我来替大家看看值不值。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t8_preset_experience",
+      "is_default": false,
+      "name": "体验种草·轻松逛",
+      "note": "达人以观察视角逛店种草，氛围轻松；未适配章节承接（v2 口径，预算与 v3 不同），仅作对照",
+      "sort_order": 3,
+      "template_id": "t8_beauty_visit",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "逛完感觉挺好的，感兴趣的{cta_type}吧。",
+        "enter_narration": "一进来环境就挺温馨。",
+        "price_pitch": "明码标价，价格挺合理。",
+        "quality_pitch": "{quality_claim}，细节到位。",
+        "treatment_desc1": "{treatment_name}的环境，看着挺舒服。",
+        "visit_hook": "闲逛碰到一家皮肤管理店，环境看着挺舒服，进去看看。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t9_preset_intro_default",
+      "is_default": true,
+      "name": "日常分享·默认",
+      "note": "像跟朋友聊天一样自然开场，适合日常种草",
+      "sort_order": 1,
+      "template_id": "t9_product_intro",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "用着顺手，想试同款{cta_type}就行。",
+        "product_hook": "最近在用的{product_name}，说说感受。",
+        "product_pitch": "就是它，{care_focus}。",
+        "product_scene": "早晚洗漱都用得上，很省心。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t9_preset_intro_trial",
+      "is_default": false,
+      "name": "自用体验·真实感",
+      "note": "强调自己用了一阵子，口吻更像真实用户",
+      "sort_order": 2,
+      "template_id": "t9_product_intro",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "想试试的，{cta_type}了解下。",
+        "product_hook": "这瓶{product_name}，我用了挺久。",
+        "product_pitch": "用了这么久，{care_focus}。",
+        "product_scene": "放在洗漱台上，顺手就拿。"
+      }
+    },
+    {
+      "created_at": "",
+      "id": "t9_preset_intro_pick",
+      "is_default": false,
+      "name": "好物推荐·干货感",
+      "note": "开门见山给推荐理由，适合合集/测评风格",
+      "sort_order": 3,
+      "template_id": "t9_product_intro",
+      "updated_at": "",
+      "values": {
+        "cta_copy": "感兴趣的，{cta_type}了解。",
+        "product_hook": "分享个日常好物：{product_name}。",
+        "product_pitch": "用下来{care_focus}，挺舒服。",
+        "product_scene": "日常早晚用，简单不费事。"
+      }
+    }
+  ],
+  "exported_at": "2026-12-31T07:25:42.819754+00:00",
+  "note": "由 crates/soma-core/examples/export_templates.rs 从代码 seed 导出（最终生效版本），非 DB 旧快照",
+  "prompt_examples": [
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 442,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然光/门店柔和照明，无硬阴影/彩色氛围灯；机位：竖屏稳定为主，中景口播与产品特写，不甩镜、不环绕；景别：人物中景口播；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第一章 · 痛点与亮相——先戳痛点建立反差，产品作为「答案」登场并进入实拍特写\n【承接】过渡方式：cut（本镜结尾定格在下一镜主体上）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】保持 [@图1] 中人物的形象与服装，站在 [@图2] 的场景中，面对镜头自然口播，台词为「？最近在试，说说感受。」，语气像跟朋友聊天，不要播报腔，口型与台词同步；手部动作自然，像展示产品一样拿出 [@图3] 中的产品，产品外观与包装严格保持 [@图3] 参考照一致，不得变形。",
+      "seg_type": "ai_host",
+      "segment_key": "pain_point",
+      "shot_no": 1,
+      "template_id": "t1_product_ad"
+    },
+    {
+      "has_prompt": false,
+      "note": "实拍段无提示词，契约仅作镜序与文案上下文",
+      "seg_type": "live",
+      "segment_key": "product_show",
+      "template_id": "t1_product_ad"
+    },
+    {
+      "has_prompt": false,
+      "note": "实拍段无提示词，契约仅作镜序与文案上下文",
+      "seg_type": "live",
+      "segment_key": "experience",
+      "template_id": "t1_product_ad"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 468,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然光/门店柔和照明，无硬阴影/彩色氛围灯；机位：竖屏稳定为主，中景口播与产品特写，不甩镜、不环绕；景别：人物中景口播；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 体验与转化——从看产品到体验过程，再回到门店完成唯一的行动号召\n【承接】上一镜结束于「体验过程结束，画面收在敷膜/接待的体验场景」；本镜从「上一镜结束于体验实拍收尾；本镜主播回到门店前台面对镜头发出邀请」开始。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】保持 [@图1] 中人物的形象与服装，站在 [@图2] 的门店前台场景中，以半身中近景面对镜头微笑，做出邀请手势，景别全程稳定不推近，身后前台环境清晰可见；台词为「想试的姐妹，就行，到店还能先体验。」，语气亲切自然，不要播报腔，口型与台词同步。",
+      "seg_type": "ai_host",
+      "segment_key": "conversion",
+      "shot_no": 4,
+      "template_id": "t1_product_ad"
+    },
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 557,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，室内补光柔和，无硬阴影/彩色氛围灯；机位：竖屏手持轻微晃动，推近与平移速度一致，不甩镜、不环绕；景别：双人/中景为主；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第一章 · 闺蜜安利——朋友发问戳中痛点反差，主角用产品作答，产品作为「答案」登场\n【承接】过渡方式：match_cut（本镜首尾帧与下一镜构图、视线对齐）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】白天客厅布艺沙发上，两位关系亲密的年轻闺蜜：[@图1] 的朋友（发问者）与 [@图2] 的主角（被问者），面部形象与发型严格保持各自参考照一致，两人穿日常休闲家居服。朋友惊讶又羡慕地凑近打量主角的脸，像熟人一样随口发问「你最近状态咋这么好？」；主角笑着自信地回应说「一直在用，。」，随后拿起 [@图3] 所示的 丸美氨基酸洗面奶 递到朋友眼前展示，产品外观与包装严格保持 [@图3] 参考照一致，不得改变产品形态。动作连贯自然，口型与台词同步，表情生动不做作。",
+      "seg_type": "ai_host",
+      "segment_key": "hook_dialogue",
+      "shot_no": 1,
+      "template_id": "t7_store_traffic"
+    },
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 522,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，室内补光柔和，无硬阴影/彩色氛围灯；机位：缓慢推近至产品特写；景别：双人/中景为主；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第一章 · 闺蜜安利——朋友发问戳中痛点反差，主角用产品作答，产品作为「答案」登场\n【承接】上一镜结束于「主角说完回应后把产品递到朋友眼前，两人视线都落在产品上」；本镜从「上一镜结束于两人视线刚落在递来的产品上；本镜从产品特写切入」开始；过渡方式：cut（本镜结尾定格在下一镜主体上）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，产品不得悬浮。",
+      "seg_type": "ai_host",
+      "segment_key": "product_show",
+      "shot_no": 2,
+      "template_id": "t7_store_traffic"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 536,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，室内补光柔和，无硬阴影/彩色氛围灯；机位：侧角度中景，轻微手持；景别：双人/中景为主；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 到店看看——从「自己在家用」推进到「到店有专业体验」，门店背书后完成唯一号召\n【承接】上一镜结束于「产品特写镜头停在包装正面细节处，画面中无人物」；本镜从「上一镜结束于产品特写定格；本镜切到店内，顾问手里拿着同一个产品开始示范」开始；过渡方式：match_cut（本镜首尾帧与下一镜构图、视线对齐）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】[@图1] 的门店室内环境，明亮整洁。一位亲切的专业顾问手里拿着 [@图2] 的产品，用手指点产品包装做示范、侧身向身旁的顾客自然比划，产品外观与 [@图2] 严格一致，顾客专注看着产品并点头。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，氛围温馨可信。",
+      "seg_type": "narration_over_live",
+      "segment_key": "store_guide",
+      "shot_no": 3,
+      "template_id": "t7_store_traffic"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 410,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，室内补光柔和，无硬阴影/彩色氛围灯；机位：缓慢平移/推近展示店内环境；景别：双人/中景为主；产品与手部用特写；不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 到店看看——从「自己在家用」推进到「到店有专业体验」，门店背书后完成唯一号召\n【承接】上一镜结束于「顾问示范结束，顾客点头，两人保持面对面的交流姿态」；本镜从「上一镜结束于顾问与顾客面对面交流；本镜转为店内环境空镜收尾」开始。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。",
+      "seg_type": "narration_over_live",
+      "segment_key": "store_cta",
+      "shot_no": 4,
+      "template_id": "t7_store_traffic"
+    },
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 555,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：竖屏固定/缓慢推移，速度一致，不甩镜、不环绕；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第一章 · 我带你进店\n【承接】过渡方式：push_in（本镜结尾保持推进方向，便于下一镜续推）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在门店前，微微转身面向镜头。面部形象与发型严格保持 [@图1] 一致，穿日常休闲服；背景与 [@图2] 严格一致，不得替换或重新生成。店招文字与参考照完全一致，不得篡改或拼写错误。主角像跟朋友逛街聊天一样看着镜头说「路过一家美肤店，带你们进去看看。」，语气轻松带点好奇，speaking in a natural conversational tone, not like reading a script，不要播报腔。说完自然转身朝店门迈步，抬手指向店门示意进店，动作松弛。口型与台词同步。",
+      "seg_type": "ai_host",
+      "segment_key": "visit_open",
+      "shot_no": 1,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 495,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：第一人称缓慢前推，速度均匀；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第一章 · 我带你进店——建立「跟着一个人走」的视角：人物 → 店门 → 前台，空间连续推进\n【承接】上一镜结束于「主角说完开场词后已转身朝店门迈步，抬手指向店门，视线移向店内」；本镜从「顺着主角抬手指向店门的方向看向门内，并从门口向店内推进」开始；过渡方式：match_cut（本镜首尾帧与下一镜构图、视线对齐）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】从店门口朝店内缓慢平稳前推（第一人称步入视角，移动速度慢、画面稳定），逐渐靠近 [@图1] 的前台接待区，陈设细节由远及近逐渐清晰，店内环境、陈设与 [@图1] 严格一致，明亮整洁，无人物出镜。店招与陈设文字保持模糊不可读，不得篡改。",
+      "seg_type": "narration_over_live",
+      "segment_key": "enter_store",
+      "shot_no": 2,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 513,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：缓慢推近至产品特写；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 这家店有什么——在同一空间内连续看完「产品 → 护理区」，用品与场景互相印证\n【承接】上一镜结束于「镜头已平稳推近到前台接待区近处，前台陈设细节清晰，视线落在台面用品上」；本镜从「承接上一镜停在台面用品的视线，焦点自然落到台面上的产品」开始；过渡方式：match_cut（本镜首尾帧与下一镜构图、视线对齐）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】一只女性的手自然入画，拿起 [@图1] 的产品，缓慢翻转展示包装细节与质感，随后轻轻放回台面，动作轻柔真实，背景虚化，人物仅手部出镜。产品外观与 [@图1] 严格一致，包装上已有文字保持原样。瓶罐类只允许面霜罐等广口容器，不得出现泵头按压瓶、滴管瓶、药瓶、针管等医疗感物品。",
+      "seg_type": "narration_over_live",
+      "segment_key": "product_quality",
+      "shot_no": 1,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 522,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：缓慢横移，速度均匀；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 这家店有什么——在同一空间内连续看完「产品 → 护理区」，用品与场景互相印证\n【承接】上一镜结束于「产品已被轻轻放回台面，手部离开画面」；本镜从「承接台面上的产品与用品，镜头从台面向护理床横移过去」开始；过渡方式：dissolve（本镜结尾停在静态构图，便于后期叠化）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图1] 的店内场景为背景，镜头从台面产品与用品陈列处向护理床缓慢横移，展示护理位待用的 [@图2] 产品（外观与包装文字与参考照严格一致）、面霜罐、按摩膏、叠放毛巾、一次性床单与粉扑工具，背景浅景深虚化，无人物出镜，氛围专业温馨。不得出现药瓶、药水、针管、输液等医疗物品；禁止生成护理师为顾客操作的画面，不得虚构护理过程。",
+      "seg_type": "narration_over_live",
+      "segment_key": "treatment_room",
+      "shot_no": 2,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch3",
+      "has_prompt": true,
+      "prompt_chars": 554,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：中景固定机位，手部动作主导；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第三章 · 价格与推荐——从服务内容过渡到价格判断，再回到门口完成总结与行动引导\n【承接】上一镜结束于「镜头停在护理床与叠放用品的中景，画面收尾」；本镜从「承接护理区空间，镜头回到前台价目陈设，手部入画翻开价目册」开始；过渡方式：dissolve（本镜结尾停在静态构图，便于后期叠化）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】场景就是 [@图1] 的美容护理室，墙面颜色、护理床与墙上陈设保持与 [@图1] 原样一致。一只女性的手自然入画，拿着一本多页装订的价目册翻动页面，翻页动作明显清晰，能看出册子的厚度与多页层次，随后轻轻放回。中景构图，背景可见 [@图1] 的房间陈设，人物仅手部出镜，氛围温馨可信。价目册页面文字保持模糊不可读，不得出现任何清晰文字或数字（价格由后期花字呈现，画面不自行创造价格）。",
+      "seg_type": "narration_over_live",
+      "segment_key": "price_breakdown",
+      "shot_no": 1,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch3",
+      "has_prompt": true,
+      "prompt_chars": 570,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：室内自然光+窗外侧光，无硬阴影/彩色氛围灯；机位：竖屏固定/缓慢推移，速度一致，不甩镜、不环绕；景别：中景为主；产品与手部用特写；不给人物大特写；质感：raw photo、真实皮肤、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【承接】上一镜结束于「价目册已合上放回原处，镜头微微抬起」；本镜从「承接抬起视线的动作，回到门店门口的自然光与主角半身中近景」开始。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角以半身中近景出镜（腰部以上），站在门店招牌前。镜头与人物距离稳定，景别全程不变，不推近不放大，身后招牌始终清晰可见。主角侧身面向镜头，单手抬起招手邀请后放下，微笑。面部与发型严格保持 [@图1] 一致，穿日常休闲服；背景与 [@图2] 严格一致。店招文字与参考照一致，不得篡改。主角像朋友聊天一样看着镜头说「价格都写明白了，想了解的」，语气轻松真诚，conversational tone, not reading a script，不要播报腔。动作连贯：招手→说完→微笑，无长时间静止。口型同步。",
+      "seg_type": "ai_host",
+      "segment_key": "store_cta",
+      "shot_no": 2,
+      "template_id": "t8_beauty_visit"
+    },
+    {
+      "chapter_key": "ch1",
+      "has_prompt": true,
+      "prompt_chars": 580,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，产品区补光柔和均匀，无硬阴影/彩色氛围灯；机位：竖屏稳定缓慢推近或弧线环拍，速度一致，不甩镜；景别：产品特写为主；人物中景，不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【承接】过渡方式：cut（本镜结尾定格在下一镜主体上）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】[@图1] 的年轻主角坐在桌前对着镜头说话，面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲家居服。主角自然地看着镜头，用日常聊天的节奏说「最近在用的，说说感受。」，speaking at a natural brisk pace, not slow or drawn out, 语速正常偏快不要拖沓。同时手里拿着 [@图2] 所示的 丸美氨基酸洗面奶 展示，手指自然托住管身下半部分，只展示品牌Logo区域，管身小字部分被手指自然遮挡，产品外观与品牌标识严格保持 [@图2] 参考照一致。动作连贯紧凑：拿起产品正面展示→手指轻点管身说明→对镜头说完即自然放下，全程无长时间静止或停顿。口型与台词同步，表情生动不做作。",
+      "seg_type": "ai_host",
+      "segment_key": "product_hook",
+      "shot_no": 1,
+      "template_id": "t9_product_intro"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 514,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，产品区补光柔和均匀，无硬阴影/彩色氛围灯；机位：缓慢推近至产品特写；景别：产品特写为主；人物中景，不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 产品细节——在同一场景内连续看完产品正面与环绕质感，细节互相印证\n【承接】上一镜结束于「主角说完开场词后自然放下产品，手部离开画面」；本镜从「上一镜结束于主角刚放下产品；本镜切到同一产品摆在台面上的正面特写」开始；过渡方式：cut（本镜结尾定格在下一镜主体上）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，产品不得悬浮。",
+      "seg_type": "ai_host",
+      "segment_key": "product_show",
+      "shot_no": 2,
+      "template_id": "t9_product_intro"
+    },
+    {
+      "chapter_key": "ch2",
+      "has_prompt": true,
+      "prompt_chars": 512,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，产品区补光柔和均匀，无硬阴影/彩色氛围灯；机位：左前45°→正面→右前45°缓慢弧线环拍；景别：产品特写为主；人物中景，不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第二章 · 产品细节——在同一场景内连续看完产品正面与环绕质感，细节互相印证\n【承接】上一镜结束于「镜头停在产品正面特写，包装细节清晰可见」；本镜从「上一镜结束于产品正面特写；本镜从产品左前方45度开始环绕展示」开始；过渡方式：match_cut（本镜首尾帧与下一镜构图、视线对齐）。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图1] 的室内场景为背景，[@图2] 的产品放在台面上，镜头从产品左前方45度开始，缓慢弧线绕产品环拍至右前方，展示包装侧面与正面不同角度的质感，过程中轻微推近，画面干净有生活感，背景沿用 [@图1] 场景结构并做浅景深虚化，无人物出镜，产品不得悬浮。",
+      "seg_type": "ai_host",
+      "segment_key": "product_scene",
+      "shot_no": 3,
+      "template_id": "t9_product_intro"
+    },
+    {
+      "chapter_key": "ch3",
+      "has_prompt": true,
+      "prompt_chars": 397,
+      "rendered_prompt": "【全片视觉基线】色调：低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感；光线：白天自然窗光为主，产品区补光柔和均匀，无硬阴影/彩色氛围灯；机位：缓慢平移/推近展示店内环境；景别：产品特写为主；人物中景，不给面部大特写；质感：raw photo、真实皮肤质感、浅景深、轻微手持晃动；禁止：边框/画中画/取景框、字幕/水印、UI/按钮/购物车、磨皮美颜、参考照以外的新增文字\n【本章】第三章 · 到店转化——从线上种草落到门店，完成全片唯一的行动号召\n【承接】上一镜结束于「环绕展示结束，镜头停在产品右前方45度，产品完整入画」；本镜从「上一镜结束于产品环绕展示定格；本镜转为门店环境空镜收尾」开始。本镜开头画面要自然承接上一镜，不得凭空另起场景。\n【本镜】以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。",
+      "seg_type": "narration_over_live",
+      "segment_key": "store_cta",
+      "shot_no": 4,
+      "template_id": "t9_product_intro"
+    }
+  ],
+  "templates": [
+    {
+      "chapters": [
+        {
+          "goal": "先戳痛点建立反差，产品作为「答案」登场并进入实拍特写",
+          "key": "ch1",
+          "narration_goal": "痛点开场像自言自语，结尾把产品举到镜头前，为切实拍留钩子",
+          "title": "第一章 · 痛点与亮相"
+        },
+        {
+          "goal": "从看产品到体验过程，再回到门店完成唯一的行动号召",
+          "key": "ch2",
+          "narration_goal": "承接产品体验讲真实感受，号召留给章末，不与体验内容重复",
+          "title": "第二章 · 体验与转化"
+        }
+      ],
+      "id": "t1_product_ad",
+      "industry": "美肤",
+      "name": "T1 单人播报广告（AI主播+实拍穿插）",
+      "narration_flow": "整片是一条连续叙述：主播戳中痛点后把产品当答案拿出来，实拍看清产品与体验过程，最后回到门店前台给出行动引导。每段首句承接上一段话头，章末句为下一章留钩子；不要每段重新起头念卖点。",
+      "segments": [
+        {
+          "chapter_key": "ch1",
+          "continuity_out": "主播说完痛点口播后把产品举到镜头前展示",
+          "copy_fields": [
+            {
+              "char_budget": 34,
+              "key": "pain_hook",
+              "label": "痛点钩子口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "product_name",
+              "label": "产品名称",
+              "required": true
+            },
+            {
+              "field_type": "choice",
+              "key": "pain_scene",
+              "label": "痛点场景",
+              "options": [
+                "熬夜加班后肤色暗沉",
+                "换季干燥起皮",
+                "妆前卡粉不服帖"
+              ],
+              "required": true
+            }
+          ],
+          "key": "pain_point",
+          "material_slots": [
+            {
+              "code": "H1",
+              "kind": "photo",
+              "label": "人物参考照（主播，单人正脸）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "H2",
+              "kind": "photo",
+              "label": "场景参考照（室内场景）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "seal"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品参考照（膜布特写）",
+              "rules": {
+                "min_long_edge": 1080
+              }
+            }
+          ],
+          "prompt_template": "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的场景中，面对镜头自然口播，台词为「{pain_hook}」，语气像跟朋友聊天，不要播报腔，口型与台词同步；手部动作自然，像展示产品一样拿出 [@图3] 中的产品，产品外观与包装严格保持 [@图3] 参考照一致，不得变形。",
+          "seg_type": "ai_host",
+          "shot_no": 1,
+          "shot_transition": "cut",
+          "target_duration_secs": 8.0,
+          "title": "① 痛点引入"
+        },
+        {
+          "chapter_key": "ch1",
+          "continuity_in": "上一镜结束于主播举起产品；本镜切入产品实拍特写",
+          "continuity_out": "产品特写展示结束，画面停在产品上",
+          "copy_fields": [
+            {
+              "char_budget": 27,
+              "key": "product_pitch",
+              "label": "产品卖点口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "product_show",
+          "material_slots": [
+            {
+              "code": "V1",
+              "kind": "video",
+              "label": "产品实拍视频（膜布/上脸特写）",
+              "rules": {
+                "max_duration_secs": 8.0,
+                "min_duration_secs": 4.0,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "seg_type": "live",
+          "shot_no": 2,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 6.0,
+          "title": "② 产品亮相",
+          "transition_logic": "产品动作承接：上一镜主播刚把产品举到镜头前，本镜直接切到这瓶产品的实拍特写，观众视线不断",
+          "tts_copy_key": "product_pitch"
+        },
+        {
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于产品特写定格；本镜进入体验过程实拍",
+          "continuity_out": "体验过程结束，画面收在敷膜/接待的体验场景",
+          "copy_fields": [
+            {
+              "char_budget": 54,
+              "key": "experience_copy",
+              "label": "体验感受口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "experience",
+          "material_slots": [
+            {
+              "code": "V2",
+              "kind": "video",
+              "label": "体验实拍视频（敷面膜/接待过程）",
+              "rules": {
+                "max_duration_secs": 15.0,
+                "min_duration_secs": 8.0,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "seg_type": "live",
+          "shot_no": 3,
+          "shot_transition": "dissolve",
+          "target_duration_secs": 12.0,
+          "title": "③ 种草体验",
+          "transition_logic": "同类物品→使用过程：产品特写定格后，进入同一产品的上脸/接待体验实拍",
+          "tts_copy_key": "experience_copy"
+        },
+        {
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于体验实拍收尾；本镜主播回到门店前台面对镜头发出邀请",
+          "copy_fields": [
+            {
+              "char_budget": 27,
+              "key": "cta_copy",
+              "label": "转化号召口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "promo",
+              "label": "到店优惠/活动",
+              "required": false
+            },
+            {
+              "field_type": "choice",
+              "key": "cta_type",
+              "label": "行动号召",
+              "options": [
+                "点击下方预约",
+                "私信客服咨询",
+                "到店体验"
+              ],
+              "required": true
+            }
+          ],
+          "key": "conversion",
+          "material_slots": [
+            {
+              "code": "H3",
+              "kind": "photo",
+              "label": "人物参考照（同①主播）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "H4",
+              "kind": "photo",
+              "label": "场景参考照（门店前台/品牌墙）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "seal"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "prompt_template": "保持 [@图1] 中人物的形象与服装，站在 [@图2] 的门店前台场景中，以半身中近景面对镜头微笑，做出邀请手势，景别全程稳定不推近，身后前台环境清晰可见；台词为「{cta_copy}」，语气亲切自然，不要播报腔，口型与台词同步。",
+          "seg_type": "ai_host",
+          "shot_no": 4,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 6.0,
+          "title": "④ 到店转化",
+          "transition_logic": "体验收尾回到人物：从体验场景切回门店前台，由主播闭环发出邀请"
+        }
+      ],
+      "status": "enabled",
+      "version": "1.3.0",
+      "visual_style": {
+        "camera": "竖屏稳定为主，中景口播与产品特写，不甩镜、不环绕",
+        "lighting": "白天自然光/门店柔和照明，无硬阴影/彩色氛围灯",
+        "name": "写实产品广告",
+        "negatives": [
+          "边框/画中画/取景框",
+          "字幕/水印",
+          "UI/按钮/购物车",
+          "磨皮美颜",
+          "参考照以外的新增文字"
+        ],
+        "palette": "低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感",
+        "shot_scale": "人物中景口播；产品与手部用特写；不给面部大特写",
+        "texture": "raw photo、真实皮肤质感、浅景深"
+      }
+    },
+    {
+      "chapters": [
+        {
+          "goal": "朋友发问戳中痛点反差，主角用产品作答，产品作为「答案」登场",
+          "key": "ch1",
+          "narration_goal": "问答自然开场像唠嗑，结尾把视线交给产品，为切产品特写留钩子",
+          "title": "第一章 · 闺蜜安利"
+        },
+        {
+          "goal": "从「自己在家用」推进到「到店有专业体验」，门店背书后完成唯一号召",
+          "key": "ch2",
+          "narration_goal": "承接产品体验讲清到店价值，号召统一留给章末，不与体验内容重复",
+          "title": "第二章 · 到店看看"
+        }
+      ],
+      "id": "t7_store_traffic",
+      "industry": "美肤",
+      "name": "T7 闺蜜对话引流（双人AI对话+到店实拍）",
+      "narration_flow": "整片是一条连续叙述：闺蜜问答引出产品，看清产品后自然落到「到店能有专业体验」，最后门店背书并给出唯一的行动引导。每段首句承接上一段话头，章末句为下一章留钩子；不要每段重新起头念卖点。",
+      "segments": [
+        {
+          "chapter_key": "ch1",
+          "continuity_out": "主角说完回应后把产品递到朋友眼前，两人视线都落在产品上",
+          "copy_fields": [
+            {
+              "char_budget": 12,
+              "key": "friend_hook",
+              "label": "朋友发问（戳痛点）",
+              "role": "朋友",
+              "source": "ai_draft",
+              "voice": "zh-CN-XiaoyiNeural"
+            },
+            {
+              "char_budget": 24,
+              "key": "lead_reply",
+              "label": "主角回应（带出产品+好处）",
+              "role": "主角",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "product_name",
+              "label": "产品/服务名称",
+              "required": true
+            },
+            {
+              "field_type": "choice",
+              "key": "pain_point",
+              "label": "目标客群痛点",
+              "options": [
+                "熬夜后状态差显疲惫",
+                "皮肤暗沉没气色",
+                "洗完脸紧绷干燥"
+              ],
+              "required": true
+            }
+          ],
+          "key": "hook_dialogue",
+          "material_slots": [
+            {
+              "code": "F1",
+              "kind": "photo",
+              "label": "朋友主体照（提问者，单人清晰正脸/侧脸）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "H1",
+              "kind": "photo",
+              "label": "主角主体照（被问者，单人清晰正脸）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品主体照（对话场景展示用，与②产品照传同一张）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "两句必须构成完整问答，像闺蜜日常唠嗑，不要像背广告词：friend_hook 是朋友对主角近况的随口发问（好奇、惊讶、追问或场景切入均可，落到 {pain_point} 的反差上）；lead_reply 是主角第一人称自然回应，用「最近在用/一直在用/下班也在用」这类体验式口吻带出「{product_name}」+ 一个真实感受（来自事实字段 care_focus 的核心描述，严禁编造 care_focus 之外的功效）；严禁把产品与状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等表述），只描述使用体验与感受。两句必须严格一问一答，lead_reply 必须正面承接 friend_hook 的话头，不要各自成段",
+          "prompt_template": "白天客厅布艺沙发上，两位关系亲密的年轻闺蜜：[@图1] 的朋友（发问者）与 [@图2] 的主角（被问者），面部形象与发型严格保持各自参考照一致，两人穿日常休闲家居服。朋友惊讶又羡慕地凑近打量主角的脸，像熟人一样随口发问「{friend_hook}」；主角笑着自信地回应说「{lead_reply}」，随后拿起 [@图3] 所示的 {product_name} 递到朋友眼前展示，产品外观与包装严格保持 [@图3] 参考照一致，不得改变产品形态。动作连贯自然，口型与台词同步，表情生动不做作。",
+          "seg_type": "ai_host",
+          "shot_no": 1,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 8.0,
+          "title": "① 对话钩子（朋友发问戳痛点）",
+          "title_overlay": {
+            "duration_secs": 3.0,
+            "style": "title_yellow",
+            "text": "{friend_hook}"
+          }
+        },
+        {
+          "camera_motion": "缓慢推近至产品特写",
+          "chapter_key": "ch1",
+          "continuity_in": "上一镜结束于两人视线刚落在递来的产品上；本镜从产品特写切入",
+          "continuity_out": "产品特写镜头停在包装正面细节处，画面中无人物",
+          "copy_fields": [
+            {
+              "char_budget": 22,
+              "key": "product_pitch",
+              "label": "产品卖点口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "choice",
+              "key": "care_focus",
+              "label": "主打卖点",
+              "options": [
+                "洗完水润不紧绷",
+                "温和清洁不假滑",
+                "泡沫细腻好冲洗",
+                "洗后清爽不油腻",
+                "淡淡香味很舒服"
+              ],
+              "required": true
+            }
+          ],
+          "key": "product_show",
+          "material_slots": [
+            {
+              "code": "B1",
+              "kind": "photo",
+              "label": "背景场景照（产品摆放的室内场景，无人物）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "C1",
+              "kind": "photo",
+              "label": "产品主体照（产品清晰完整正面/45度）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "主角第一人称画外音，延续①里主角的口吻（同一人），口语化介绍产品卖点「{care_focus}」，只描述卖点方向不承诺功效",
+          "prompt_template": "把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，产品不得悬浮。",
+          "seg_type": "ai_host",
+          "shot_no": 2,
+          "shot_transition": "cut",
+          "target_duration_secs": 5.0,
+          "title": "② 产品露出（特写+花字标题）",
+          "title_overlay": {
+            "duration_secs": 3.0,
+            "style": "title_yellow",
+            "text": "{product_name}｜{care_focus}"
+          },
+          "transition_logic": "产品动作承接：上一镜递到朋友眼前的产品，就是本镜特写的主角",
+          "tts_copy_key": "product_pitch"
+        },
+        {
+          "camera_motion": "侧角度中景，轻微手持",
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于产品特写定格；本镜切到店内，顾问手里拿着同一个产品开始示范",
+          "continuity_out": "顾问示范结束，顾客点头，两人保持面对面的交流姿态",
+          "copy_fields": [
+            {
+              "char_budget": 20,
+              "key": "store_guide",
+              "label": "到店引导旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "store_guide",
+          "material_slots": [
+            {
+              "code": "G1",
+              "kind": "photo",
+              "label": "店内场景照（接待区/咨询区，无人物或人物次要）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品主体照（顾问介绍展示用，与②产品照传同一张）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "V1",
+              "kind": "video",
+              "label": "到店场景视频（可选：上传实拍优先；不上传则走 AI 生成）",
+              "rules": {
+                "max_duration_secs": 7.0,
+                "min_duration_secs": 3.5,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "到店体验视角（仍是①主角第一人称画外音自述，口吻与②连续）：讲清到店能获得什么——专业顾问面对面讲解、现场演示正确用法或试用体验，让观众觉得值得去一趟；本段禁止出现号召话术（来/到店了解/咨询/预约），号召统一留给④段，语气亲切自然",
+          "prompt_template": "[@图1] 的门店室内环境，明亮整洁。一位亲切的专业顾问手里拿着 [@图2] 的产品，用手指点产品包装做示范、侧身向身旁的顾客自然比划，产品外观与 [@图2] 严格一致，顾客专注看着产品并点头。两人近距离交流但均不开口说话、无明显说话口型（本段旁白为画外配音），镜头侧角度中景拍摄，氛围温馨可信。",
+          "seg_type": "narration_over_live",
+          "shot_no": 3,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 5.0,
+          "title": "③ 到店场景（顾问引导）",
+          "title_overlay": {
+            "duration_secs": 2.5,
+            "style": "title_sticker",
+            "text": "专业顾问·现场体验"
+          },
+          "transition_logic": "同一产品的使用场景延伸：产品特写→顾问手里同一支产品，人物接住上一镜的产品",
+          "tts_copy_key": "store_guide"
+        },
+        {
+          "camera_motion": "缓慢平移/推近展示店内环境",
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于顾问与顾客面对面交流；本镜转为店内环境空镜收尾",
+          "copy_fields": [
+            {
+              "char_budget": 20,
+              "key": "cta_copy",
+              "label": "号召旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "business_name",
+              "label": "门店名称（可选，不填则花字不显示）",
+              "required": false
+            },
+            {
+              "field_type": "choice",
+              "key": "cta_type",
+              "label": "行动号召",
+              "options": [
+                "到店咨询了解",
+                "私信客服了解",
+                "点击下方预约"
+              ],
+              "required": true
+            }
+          ],
+          "key": "store_cta",
+          "material_slots": [
+            {
+              "code": "E1",
+              "kind": "photo",
+              "label": "门店环境照（门头/前台/服务区，无人物）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "V2",
+              "kind": "video",
+              "label": "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）",
+              "rules": {
+                "max_duration_secs": 7.0,
+                "min_duration_secs": 3.5,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "全片唯一的号召段（仍是①主角第一人称画外音收尾）：面向有同类需求的观众发出邀请，按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的体验内容",
+          "prompt_template": "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。",
+          "seg_type": "narration_over_live",
+          "shot_no": 4,
+          "shot_transition": "dissolve",
+          "target_duration_secs": 5.0,
+          "title": "④ 门店背书+软 CTA",
+          "title_overlay": {
+            "duration_secs": 2.5,
+            "style": "title_sticker",
+            "text": "{business_name}"
+          },
+          "transition_logic": "人物交流收束为环境空镜：把注意力从对话交还给门店，为行动引导留空间",
+          "tts_copy_key": "cta_copy"
+        }
+      ],
+      "status": "enabled",
+      "version": "1.6.0",
+      "visual_style": {
+        "camera": "竖屏手持轻微晃动，推近与平移速度一致，不甩镜、不环绕",
+        "lighting": "白天自然窗光为主，室内补光柔和，无硬阴影/彩色氛围灯",
+        "name": "写实生活记录",
+        "negatives": [
+          "边框/画中画/取景框",
+          "字幕/水印",
+          "UI/按钮/购物车",
+          "磨皮美颜",
+          "参考照以外的新增文字"
+        ],
+        "palette": "低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感",
+        "shot_scale": "双人/中景为主；产品与手部用特写；不给面部大特写",
+        "texture": "raw photo、真实皮肤质感、浅景深、轻微手持晃动"
+      }
+    },
+    {
+      "chapters": [
+        {
+          "goal": "建立「跟着一个人走」的视角：人物 → 店门 → 前台，空间连续推进",
+          "key": "ch1",
+          "narration_goal": "用一句「带你们进去看看」建立跟随关系，结尾把视线交给前台",
+          "title": "第一章 · 我带你进店"
+        },
+        {
+          "goal": "在同一空间内连续看完「产品 → 护理区」，用品与场景互相印证",
+          "key": "ch2",
+          "narration_goal": "承接「进来之后」，用「看完环境，再看…」把话头推进到用品与护理区",
+          "title": "第二章 · 这家店有什么"
+        },
+        {
+          "goal": "从服务内容过渡到价格判断，再回到门口完成总结与行动引导",
+          "key": "ch3",
+          "narration_goal": "章首承接「环境与用品都看了」，用「最后说价格」收束，结尾给软性行动引导",
+          "title": "第三章 · 价格与推荐"
+        }
+      ],
+      "id": "t8_beauty_visit",
+      "industry": "美肤",
+      "name": "T8 美肤探店实拍（手机实拍风·三章六镜）",
+      "narration_flow": "整片是一条连续叙述：一个人带着观众从门口走进店里，看完环境与用品，最后说价格并给出行动引导。每段首句要承接上一段的话头，章末句为下一章留钩子；不要每段重新起头念卖点。",
+      "segments": [
+        {
+          "chapter_key": "ch1",
+          "continuity_out": "主角说完开场词后已转身朝店门迈步，抬手指向店门，视线移向店内",
+          "copy_fields": [
+            {
+              "char_budget": 18,
+              "key": "visit_hook",
+              "label": "开场口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "visit_open",
+          "material_slots": [
+            {
+              "code": "H1",
+              "kind": "photo",
+              "label": "主角主体照（探店博主，单人正脸；建议另传一张半身/面部特写，AI 面部一致性更好）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "E1",
+              "kind": "photo",
+              "label": "门店门头照（招牌完整可读，主角站门口定位用）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "主角是到处踩点的小达人，第一人称对着镜头说开场定位词（不踩雷/价格悬念/路过发现），语气轻松自然带筛选眼光，不承诺效果、不写因果",
+          "prompt_template": "以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角站在门店前，微微转身面向镜头。面部形象与发型严格保持 [@图1] 一致，穿日常休闲服；背景与 [@图2] 严格一致，不得替换或重新生成。店招文字与参考照完全一致，不得篡改或拼写错误。主角像跟朋友逛街聊天一样看着镜头说「{visit_hook}」，语气轻松带点好奇，speaking in a natural conversational tone, not like reading a script，不要播报腔。说完自然转身朝店门迈步，抬手指向店门示意进店，动作松弛。口型与台词同步。",
+          "seg_type": "ai_host",
+          "shot_no": 1,
+          "shot_transition": "push_in",
+          "target_duration_secs": 4.0,
+          "title": "① 口播开场（门外指向店门）",
+          "title_overlay": {
+            "duration_secs": 2.0,
+            "style": "title_sticker",
+            "text": "今日探店"
+          }
+        },
+        {
+          "camera_motion": "第一人称缓慢前推，速度均匀",
+          "chapter_key": "ch1",
+          "continuity_in": "顺着主角抬手指向店门的方向看向门内，并从门口向店内推进",
+          "continuity_out": "镜头已平稳推近到前台接待区近处，前台陈设细节清晰，视线落在台面用品上",
+          "copy_fields": [
+            {
+              "char_budget": 13,
+              "key": "enter_narration",
+              "label": "进店旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "enter_store",
+          "material_slots": [
+            {
+              "code": "I1",
+              "kind": "photo",
+              "label": "前台/室内环境照（接待台/服务区，无人物，进店展示用）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "V1",
+              "kind": "video",
+              "label": "进店跟拍视频（可选：上传实拍优先，最长8秒；不上传则用前台照生成推进镜头）",
+              "rules": {
+                "max_duration_secs": 8.0,
+                "min_duration_secs": 2.0,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "小达人带观众一起进店的探访口吻：像对着镜头说「跟着我进去看看」「一进来环境挺温馨」，只描述所见环境，不虚构与店家的互动或亲身体验（无依据时不得说「问过了」「体验过」）；不承诺效果；本段禁止出现号召话术",
+          "prompt_template": "从店门口朝店内缓慢平稳前推（第一人称步入视角，移动速度慢、画面稳定），逐渐靠近 [@图1] 的前台接待区，陈设细节由远及近逐渐清晰，店内环境、陈设与 [@图1] 严格一致，明亮整洁，无人物出镜。店招与陈设文字保持模糊不可读，不得篡改。",
+          "seg_type": "narration_over_live",
+          "shot_no": 2,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 3.0,
+          "title": "② 进店跟拍（门口→前台）",
+          "transition_logic": "视线与动作承接：上一镜手指指向店门，本镜就顺着这个方向推进，观众知道自己正跟着走进去",
+          "tts_copy_key": "enter_narration"
+        },
+        {
+          "camera_motion": "缓慢推近至产品特写",
+          "chapter_key": "ch2",
+          "continuity_in": "承接上一镜停在台面用品的视线，焦点自然落到台面上的产品",
+          "continuity_out": "产品已被轻轻放回台面，手部离开画面",
+          "copy_fields": [
+            {
+              "char_budget": 18,
+              "key": "quality_pitch",
+              "label": "品质旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "choice",
+              "key": "quality_claim",
+              "label": "品质保证",
+              "options": [
+                "独立院护礼盒",
+                "用品独立包装",
+                "工具一客一套",
+                "全程一客一用"
+              ],
+              "required": true
+            }
+          ],
+          "key": "product_quality",
+          "material_slots": [
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品主体照（单品近距特写：单一产品占满画面，光线均匀，包装文字清晰可读，不要陈列全景）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "小达人第一人称画外音：像对着镜头说「用的都是{quality_claim}」「{quality_claim}，细节到位」，强调品质保证消除顾虑；{quality_claim} 是事实字段，只按所选选项原样表述，不得扩大承诺范围（如选「用品独立包装」不得说成「全程一客一用」），不夸张不承诺；本段禁止出现号召话术",
+          "prompt_template": "一只女性的手自然入画，拿起 [@图1] 的产品，缓慢翻转展示包装细节与质感，随后轻轻放回台面，动作轻柔真实，背景虚化，人物仅手部出镜。产品外观与 [@图1] 严格一致，包装上已有文字保持原样。瓶罐类只允许面霜罐等广口容器，不得出现泵头按压瓶、滴管瓶、药瓶、针管等医疗感物品。",
+          "seg_type": "narration_over_live",
+          "shot_no": 1,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 4.0,
+          "title": "③ 产品品质（一客一用）",
+          "title_overlay": {
+            "duration_secs": 2.0,
+            "style": "title_yellow",
+            "text": "{quality_claim}"
+          },
+          "transition_logic": "视线引导：上一镜最后看向台面用品，本镜焦点就落在台面上的产品上",
+          "tts_copy_key": "quality_pitch"
+        },
+        {
+          "camera_motion": "缓慢横移，速度均匀",
+          "chapter_key": "ch2",
+          "continuity_in": "承接台面上的产品与用品，镜头从台面向护理床横移过去",
+          "continuity_out": "镜头停在护理床与叠放用品的中景，画面收尾",
+          "copy_fields": [
+            {
+              "char_budget": 18,
+              "key": "treatment_desc1",
+              "label": "护理区旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "treatment_name",
+              "label": "护理项目名称",
+              "required": true
+            }
+          ],
+          "key": "treatment_room",
+          "material_slots": [
+            {
+              "code": "G1",
+              "kind": "photo",
+              "label": "店内场景照（接待区/服务区/护理室，无人物或人物次要）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品主体照（护理位待用展示，与③段传同一张，自动复用）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "V2",
+              "kind": "video",
+              "label": "护理区视频（可选：上传实拍优先，最长10秒；不上传则走照片生成空间横移）",
+              "rules": {
+                "max_duration_secs": 10.0,
+                "min_duration_secs": 2.0,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "小达人第一人称画外音：以探访介绍口吻介绍项目与用品（如「来看看他们家的{treatment_name}」「{treatment_name}会用到的用品都在这」），只介绍不虚构亲身体验（无真实体验依据时不得说「做了」「做完」等体验叙述），不承诺功效、不写因果；本段禁止出现号召话术",
+          "prompt_template": "以 [@图1] 的店内场景为背景，镜头从台面产品与用品陈列处向护理床缓慢横移，展示护理位待用的 [@图2] 产品（外观与包装文字与参考照严格一致）、面霜罐、按摩膏、叠放毛巾、一次性床单与粉扑工具，背景浅景深虚化，无人物出镜，氛围专业温馨。不得出现药瓶、药水、针管、输液等医疗物品；禁止生成护理师为顾客操作的画面，不得虚构护理过程。",
+          "seg_type": "narration_over_live",
+          "shot_no": 2,
+          "shot_transition": "dissolve",
+          "target_duration_secs": 4.0,
+          "title": "④ 护理区与用品（空间横移）",
+          "title_overlay": {
+            "duration_secs": 2.0,
+            "style": "title_yellow",
+            "text": "{treatment_name}"
+          },
+          "transition_logic": "同一空间内的同类物品关联：产品放在台面上，下一镜从台面横移过去，观众不会觉得换了家店",
+          "tts_copy_key": "treatment_desc1"
+        },
+        {
+          "camera_motion": "中景固定机位，手部动作主导",
+          "chapter_key": "ch3",
+          "continuity_in": "承接护理区空间，镜头回到前台价目陈设，手部入画翻开价目册",
+          "continuity_out": "价目册已合上放回原处，镜头微微抬起",
+          "copy_fields": [
+            {
+              "char_budget": 13,
+              "key": "price_pitch",
+              "label": "价格旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "price_info",
+              "label": "价格信息（如\"两次200分钟\"\"单次49块89\"）",
+              "required": true
+            }
+          ],
+          "key": "price_breakdown",
+          "material_slots": [
+            {
+              "code": "G1",
+              "kind": "photo",
+              "label": "店内场景照（接待区/服务区/护理室，无人物或人物次要）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "小达人第一人称画外音：强调明码标价、无隐性消费、没有套路（承接服务规范的差异化信息），用价格拆解制造价值感，引用价格时数字必须与 {price_info} 完全一致，不得推算、改写、模糊化或四舍五入（如 {price_info} 为「两次89元」应说「两次89元」而非「一次几十块」），不承诺效果；本段禁止出现号召话术，号召统一留给⑥段",
+          "prompt_template": "场景就是 [@图1] 的美容护理室，墙面颜色、护理床与墙上陈设保持与 [@图1] 原样一致。一只女性的手自然入画，拿着一本多页装订的价目册翻动页面，翻页动作明显清晰，能看出册子的厚度与多页层次，随后轻轻放回。中景构图，背景可见 [@图1] 的房间陈设，人物仅手部出镜，氛围温馨可信。价目册页面文字保持模糊不可读，不得出现任何清晰文字或数字（价格由后期花字呈现，画面不自行创造价格）。",
+          "seg_type": "narration_over_live",
+          "shot_no": 1,
+          "shot_transition": "dissolve",
+          "target_duration_secs": 3.0,
+          "title": "⑤ 价格透明（明码标价）",
+          "title_overlay": {
+            "duration_secs": 2.0,
+            "style": "price_big",
+            "text": "{price_info}"
+          },
+          "transition_logic": "从服务内容过渡到价格判断：环境与用品都看过了，观众自然想知道多少钱",
+          "tts_copy_key": "price_pitch"
+        },
+        {
+          "chapter_key": "ch3",
+          "continuity_in": "承接抬起视线的动作，回到门店门口的自然光与主角半身中近景",
+          "copy_fields": [
+            {
+              "char_budget": 18,
+              "key": "cta_copy",
+              "label": "号召口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "business_name",
+              "label": "门店名称（可选，不填则花字不显示）",
+              "required": false
+            },
+            {
+              "field_type": "choice",
+              "key": "cta_type",
+              "label": "行动号召",
+              "options": [
+                "到店咨询了解",
+                "私信客服了解",
+                "点击下方预约"
+              ],
+              "required": true
+            }
+          ],
+          "key": "store_cta",
+          "material_slots": [
+            {
+              "code": "H1",
+              "kind": "photo",
+              "label": "主角主体照（探店博主，单人正脸；建议另传一张半身/面部特写，AI 面部一致性更好）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "E1",
+              "kind": "photo",
+              "label": "门店门头照（招牌完整可读，主角站门口定位用）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "小达人踩点完后的推荐收尾（第一人称口播）：基于刚才的体验给出推荐，再按事实字段 cta_type 指定的方式给出行动指引，用软性措辞，不用硬广词",
+          "prompt_template": "以 [@图2] 的门店环境为实际背景，[@图1] 的年轻主角以半身中近景出镜（腰部以上），站在门店招牌前。镜头与人物距离稳定，景别全程不变，不推近不放大，身后招牌始终清晰可见。主角侧身面向镜头，单手抬起招手邀请后放下，微笑。面部与发型严格保持 [@图1] 一致，穿日常休闲服；背景与 [@图2] 严格一致。店招文字与参考照一致，不得篡改。主角像朋友聊天一样看着镜头说「{cta_copy}」，语气轻松真诚，conversational tone, not reading a script，不要播报腔。动作连贯：招手→说完→微笑，无长时间静止。口型同步。",
+          "seg_type": "ai_host",
+          "shot_no": 2,
+          "shot_transition": "dissolve",
+          "target_duration_secs": 4.0,
+          "title": "⑥ CTA收尾（回到门口）",
+          "title_overlay": {
+            "duration_secs": 2.0,
+            "style": "title_sticker",
+            "text": "{business_name}"
+          },
+          "transition_logic": "回到探访者完成总结：价格说完了，画面从室内回到门口，由人物收尾"
+        }
+      ],
+      "status": "enabled",
+      "version": "3.0.0",
+      "visual_style": {
+        "camera": "竖屏固定/缓慢推移，速度一致，不甩镜、不环绕",
+        "lighting": "室内自然光+窗外侧光，无硬阴影/彩色氛围灯",
+        "name": "写实手机探店",
+        "negatives": [
+          "边框/画中画/取景框",
+          "字幕/水印",
+          "UI/按钮/购物车",
+          "磨皮美颜",
+          "参考照以外的新增文字"
+        ],
+        "palette": "低饱和暖灰，5200–5600K；避免高饱和金色/冷蓝/HDR 感",
+        "shot_scale": "中景为主；产品与手部用特写；不给人物大特写",
+        "texture": "raw photo、真实皮肤、浅景深、轻微手持晃动"
+      }
+    },
+    {
+      "chapters": [
+        {
+          "goal": "主角以朋友分享的口吻带出产品，建立第一人称视角",
+          "key": "ch1",
+          "narration_goal": "一句自然开场把产品带到镜头前，结尾放下产品为切特写留钩子",
+          "title": "第一章 · 开场种草"
+        },
+        {
+          "goal": "在同一场景内连续看完产品正面与环绕质感，细节互相印证",
+          "key": "ch2",
+          "narration_goal": "承接「刚看到的产品」，先说卖点再看使用场景，不重复不串题",
+          "title": "第二章 · 产品细节"
+        },
+        {
+          "goal": "从线上种草落到门店，完成全片唯一的行动号召",
+          "key": "ch3",
+          "narration_goal": "承接产品体验，用软性措辞给出行动引导，不重复已讲内容",
+          "title": "第三章 · 到店转化"
+        }
+      ],
+      "id": "t9_product_intro",
+      "industry": "美肤",
+      "name": "T9 单人种草展示（AI生成·产品特写+门店CTA）",
+      "narration_flow": "整片是一条连续叙述：主角像跟朋友分享一样带出产品，看清产品细节与日常使用场景，最后落到门店给出行动引导。每段首句承接上一段话头，章末句为下一章留钩子；不要每段重新起头念卖点。",
+      "segments": [
+        {
+          "chapter_key": "ch1",
+          "continuity_out": "主角说完开场词后自然放下产品，手部离开画面",
+          "copy_fields": [
+            {
+              "char_budget": 22,
+              "key": "product_hook",
+              "label": "开场口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "product_name",
+              "label": "产品/服务名称",
+              "required": true
+            }
+          ],
+          "key": "product_hook",
+          "material_slots": [
+            {
+              "code": "H1",
+              "kind": "photo",
+              "label": "主角主体照（单人清晰正脸）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "P1",
+              "kind": "photo",
+              "label": "产品主体照（手持展示用，与②产品照传同一张）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "主角第一人称对着镜头说话，像跟朋友分享最近在用的产品，口语自然；不得把产品与外貌/状态改善写成因果或功效承诺（禁用「全靠它才…」「多亏…才…」「保证」「绝对」「治好」「祛」「变白」「变年轻」等），只描述使用体验与感受",
+          "prompt_template": "[@图1] 的年轻主角坐在桌前对着镜头说话，面部形象与发型严格保持 [@图1] 参考照一致，穿日常休闲家居服。主角自然地看着镜头，用日常聊天的节奏说「{product_hook}」，speaking at a natural brisk pace, not slow or drawn out, 语速正常偏快不要拖沓。同时手里拿着 [@图2] 所示的 {product_name} 展示，手指自然托住管身下半部分，只展示品牌Logo区域，管身小字部分被手指自然遮挡，产品外观与品牌标识严格保持 [@图2] 参考照一致。动作连贯紧凑：拿起产品正面展示→手指轻点管身说明→对镜头说完即自然放下，全程无长时间静止或停顿。口型与台词同步，表情生动不做作。",
+          "seg_type": "ai_host",
+          "shot_no": 1,
+          "shot_transition": "cut",
+          "target_duration_secs": 6.0,
+          "title": "① 主角口播开场（单人出镜）"
+        },
+        {
+          "camera_motion": "缓慢推近至产品特写",
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于主角刚放下产品；本镜切到同一产品摆在台面上的正面特写",
+          "continuity_out": "镜头停在产品正面特写，包装细节清晰可见",
+          "copy_fields": [
+            {
+              "char_budget": 22,
+              "key": "product_pitch",
+              "label": "产品卖点口播",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "choice",
+              "key": "care_focus",
+              "label": "主打卖点",
+              "options": [
+                "洗完水润不紧绷",
+                "温和清洁不假滑",
+                "泡沫细腻好冲洗",
+                "洗后清爽不油腻",
+                "淡淡香味很舒服",
+                "做完皮肤很水润",
+                "手法专业很放松",
+                "过程舒适很安心",
+                "做完脸部很清爽",
+                "环境私密很舒服"
+              ],
+              "required": true
+            }
+          ],
+          "key": "product_show",
+          "material_slots": [
+            {
+              "code": "B1",
+              "kind": "photo",
+              "label": "背景场景照（产品摆放的室内场景，无人物）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "C1",
+              "kind": "photo",
+              "label": "产品主体照（产品清晰完整正面/45度）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "主角第一人称画外音，延续①里主角的口吻（同一人），口语化介绍产品卖点「{care_focus}」，只描述卖点方向不承诺功效、不写因果",
+          "prompt_template": "把 [@图2] 的产品直立摆放在 [@图1] 场景中的台面或梳妆台正中央，产品底部有真实接触面和柔和倒影，背景沿用 [@图1] 的室内场景并做浅景深虚化，不改变 [@图1] 的场景结构，透视与光影与 [@图1] 环境一致。镜头缓慢推近至产品特写，突出产品包装细节与质感，无人物出镜，产品不得悬浮。",
+          "seg_type": "ai_host",
+          "shot_no": 2,
+          "shot_transition": "cut",
+          "target_duration_secs": 5.0,
+          "title": "② 产品露出（特写+花字标题）",
+          "title_overlay": {
+            "duration_secs": 3.0,
+            "style": "title_yellow",
+            "text": "{product_name}｜{care_focus}"
+          },
+          "transition_logic": "产品动作承接：主角刚把产品放下，本镜切到台面上同一产品的正面特写",
+          "tts_copy_key": "product_pitch"
+        },
+        {
+          "camera_motion": "左前45°→正面→右前45°缓慢弧线环拍",
+          "chapter_key": "ch2",
+          "continuity_in": "上一镜结束于产品正面特写；本镜从产品左前方45度开始环绕展示",
+          "continuity_out": "环绕展示结束，镜头停在产品右前方45度，产品完整入画",
+          "copy_fields": [
+            {
+              "char_budget": 20,
+              "key": "product_scene",
+              "label": "使用场景旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [],
+          "key": "product_scene",
+          "material_slots": [
+            {
+              "code": "B1",
+              "kind": "photo",
+              "label": "背景场景照（产品摆放的室内场景，无人物）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "C1",
+              "kind": "photo",
+              "label": "产品主体照（产品清晰完整正面/45度）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "延续①②的第一人称画外音，讲这件产品在日常洗漱/护肤流程里的位置和真实使用感受，不重复②已说的卖点，不承诺功效、不写因果",
+          "prompt_template": "以 [@图1] 的室内场景为背景，[@图2] 的产品放在台面上，镜头从产品左前方45度开始，缓慢弧线绕产品环拍至右前方，展示包装侧面与正面不同角度的质感，过程中轻微推近，画面干净有生活感，背景沿用 [@图1] 场景结构并做浅景深虚化，无人物出镜，产品不得悬浮。",
+          "seg_type": "ai_host",
+          "shot_no": 3,
+          "shot_transition": "match_cut",
+          "target_duration_secs": 5.0,
+          "title": "③ 使用场景（质感展示）",
+          "transition_logic": "同一产品换角度：从正面特写绕到侧面，空间与光线不变",
+          "tts_copy_key": "product_scene"
+        },
+        {
+          "camera_motion": "缓慢平移/推近展示店内环境",
+          "chapter_key": "ch3",
+          "continuity_in": "上一镜结束于产品环绕展示定格；本镜转为门店环境空镜收尾",
+          "copy_fields": [
+            {
+              "char_budget": 20,
+              "key": "cta_copy",
+              "label": "号召旁白",
+              "source": "ai_draft"
+            }
+          ],
+          "fact_fields": [
+            {
+              "field_type": "text",
+              "key": "business_name",
+              "label": "门店名称（可选，不填则花字不显示）",
+              "required": false
+            },
+            {
+              "field_type": "choice",
+              "key": "cta_type",
+              "label": "行动号召",
+              "options": [
+                "到店咨询了解",
+                "私信客服了解",
+                "点击下方预约"
+              ],
+              "required": true
+            }
+          ],
+          "key": "store_cta",
+          "material_slots": [
+            {
+              "code": "E1",
+              "kind": "photo",
+              "label": "门店环境照（门头/前台/服务区，无人物）",
+              "rules": {
+                "forbidden": [
+                  "certificates",
+                  "multi_person"
+                ],
+                "min_long_edge": 1080,
+                "orientation": "portrait"
+              }
+            },
+            {
+              "code": "V2",
+              "kind": "video",
+              "label": "门店环境视频（可选：上传实拍优先；不上传则走 AI 生成）",
+              "rules": {
+                "max_duration_secs": 7.0,
+                "min_duration_secs": 3.5,
+                "orientation": "portrait"
+              }
+            }
+          ],
+          "narrative_perspective": "全片唯一的号召段（第一人称画外音收尾）：按事实字段 cta_type 指定的方式表达（到店咨询了解/私信客服了解/点击下方预约），用软性措辞（试试看/了解/咨询），不用硬广词，不重复③已讲过的内容",
+          "prompt_template": "以 [@图1] 的门店环境为背景做空镜运镜，镜头缓慢平移/推近展示店内环境，明亮整洁，无人物出镜，画面温馨可信。",
+          "seg_type": "narration_over_live",
+          "shot_no": 4,
+          "shot_transition": "cut",
+          "target_duration_secs": 5.0,
+          "title": "④ 门店背书+软 CTA",
+          "title_overlay": {
+            "duration_secs": 2.5,
+            "style": "title_sticker",
+            "text": "{business_name}"
+          },
+          "transition_logic": "产品质感收束→门店环境：把视线从产品引到店里，为到店引导留出空间",
+          "tts_copy_key": "cta_copy"
+        }
+      ],
+      "status": "enabled",
+      "version": "1.2.0",
+      "visual_style": {
+        "camera": "竖屏稳定缓慢推近或弧线环拍，速度一致，不甩镜",
+        "lighting": "白天自然窗光为主，产品区补光柔和均匀，无硬阴影/彩色氛围灯",
+        "name": "写实产品生活展示",
+        "negatives": [
+          "边框/画中画/取景框",
+          "字幕/水印",
+          "UI/按钮/购物车",
+          "磨皮美颜",
+          "参考照以外的新增文字"
+        ],
+        "palette": "低饱和暖调、自然肤色，5200–5600K；避免高饱和金色/冷蓝/HDR 感",
+        "shot_scale": "产品特写为主；人物中景，不给面部大特写",
+        "texture": "raw photo、真实皮肤质感、浅景深、轻微手持晃动"
+      }
+    }
+  ]
+}

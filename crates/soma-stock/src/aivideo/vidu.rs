@@ -69,6 +69,7 @@ impl AiVideoProvider for ViduVideo {
         if result.is_success() {
             Ok(VideoGenStatus::Success {
                 video_urls: result.video_urls,
+                credits: result.credits,
             })
         } else if result.is_failed() {
             Ok(VideoGenStatus::Failed {

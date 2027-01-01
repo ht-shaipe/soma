@@ -485,7 +485,7 @@ pub async fn generate_ai_videos(
     // 阶段3：并发下载视频
     let mut download_futs = Vec::new();
     for (idx, status) in &completed {
-        if let aivideo::VideoGenStatus::Success { video_urls } = status {
+        if let aivideo::VideoGenStatus::Success { video_urls, .. } = status {
             if let Some(url) = video_urls.first() {
                 let filename = format!("ai-{}-{}.mp4", idx + 1, soma_core::utils::md5(url));
                 let save_path = dir.join(&filename).to_string_lossy().to_string();

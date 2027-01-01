@@ -7,8 +7,8 @@
 use lazy_static::lazy_static;
 use soma_core::render::{AdPublish, AdRender};
 use soma_core::workorder::{
-    AdProject, AdSegment, CopyPreset, ProjectMaterial, ScriptTemplate, STATUS_ACCEPTED, STATUS_READY,
-    VALIDATION_REJECT,
+    AdProject, AdSegment, CopyPreset, IndustryPack, ProjectMaterial, ScriptTemplate,
+    STATUS_ACCEPTED, STATUS_READY, VALIDATION_REJECT,
 };
 use std::sync::Mutex;
 
@@ -35,6 +35,9 @@ pub fn init_ad_store(db_path: &str) {
         Ok(store) => {
             if let Err(e) = store.seed_builtin_templates() {
                 log::error!("内置模板播种失败: {}", e);
+            }
+            if let Err(e) = store.seed_builtin_industry_packs() {
+                log::error!("内置行业包播种失败: {}", e);
             }
             if let Err(e) = store.seed_builtin_copy_presets() {
                 log::error!("内置台词库播种失败: {}", e);
@@ -108,6 +111,11 @@ impl AdStore {
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_ad_reviews_project ON ad_reviews(project_id);
+            CREATE TABLE IF NOT EXISTS ad_industry_packs (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS ad_cost_ledger (
                 id TEXT PRIMARY KEY,
                 project_id TEXT NOT NULL,
@@ -158,7 +166,10 @@ impl AdStore {
         let t7 = soma_core::workorder::t7_store_traffic_seed();
         // T1 v1.2.0（2026-12-31 分镜编排层）：全片视觉基线 / 两章四镜 / continuity 契约链 / shot_no
         // T1 v1.3.0（2026-12-31 镜头逻辑审计）：补 transition_logic 与剪辑标签；①④补口型/去播报腔/产品一致性
-        self.seed_template(&t1, Some(&["1.0.0", "1.1.0", "1.2.0"]))?;
+        // T1 v1.4.0（2026-12-31 模板集审计）：定位改为「到店体验（实拍体验版）」；加 care_focus 事实字段，
+        //   默认台词去面膜硬编码；视频槽 min_duration 对齐渲染口径（ceil(target×0.85)）
+        // T1 v1.5.0（2026-12-31 字段口径清理）：pain_scene → pain_point（与 T7 统一）；删未被引用的 promo
+        self.seed_template(&t1, Some(&["1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.5.0", "1.6.0"]))?;
         // T7 v1.4.12（2026-12-29）：全段一致性审计修复——②背景服从[@图1]（去硬编码白台面/瓶群）；
         // ②③④统一主角第一人称自述；③花字去号召化、④补 {cta_type} 花字（号召唯一归属）
         // T7 v1.4.13（2026-12-29）：台词库评审整改——①叙事视角去因果化改体验式表述
@@ -168,12 +179,13 @@ impl AdStore {
         //   care_focus 扩到 10 个（前5实物+后5护理，T7/T8/T9 共用）
         // T7 v1.5.0（2026-12-31 分镜编排层）：全片视觉基线 / 两章四镜 / continuity 双向契约 / shot_no
         // T7 v1.6.0（2026-12-31 镜头逻辑审计）：提示词去重风格句；补 transition_logic 与剪辑标签
+        // T7 v1.7.0（2026-12-31 模板集审计）：V1/V2 最短素材 3.5→4.3s，与渲染口径 ceil(5×0.85) 对齐
         self.seed_template(
             &t7,
             Some(&[
                 "1.0.0", "1.1.0", "1.2.0", "1.3.0", "1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4",
                 "1.4.5", "1.4.6", "1.4.7", "1.4.8", "1.4.9", "1.4.10", "1.4.11", "1.4.12", "1.4.13",
-                "1.4.14", "1.4.15", "1.5.0",
+                "1.4.14", "1.4.15", "1.5.0", "1.6.0", "1.7.0",
             ]),
         )?;
         // 2026-12-29 内容类型扩展第一批：T8 美肤探店 / T9 产品介绍（首启插入，不改用户版本）
@@ -210,6 +222,7 @@ impl AdStore {
         //   render_prompt 渲染下一段时自动前置「镜头衔接」承接语；口播 LLM 同步改连续叙述输出
         // T8 v3.0.0（2026-12-31）：分镜编排层——三章六镜 + 全片视觉基线 + continuity_in/out 双向契约；
         //   槽位重排 V1→②（进店跟拍）、新增 V2→④（护理区）；章节化默认台词库（旧套保留可切回）
+        // T8 v3.0.1（2026-12-31 模板集审计）：V1 min 2→2.6s、V2 min 2→3.4s，与渲染口径对齐
         // T9 v1.0.1（2026-12-29）：外部评审整改——台词通用化（去瓶装偏向）+ CTA 去重
         // T9 v1.0.2（2026-12-29）：④加 business_name（optional）+ 花字改 {business_name}
         // T9 v1.0.3（2026-12-29）：①加英文反磨皮关键词+强化产品文字约束；③强化弧线环拍轨迹（与②正面推近拉开差异）
@@ -217,8 +230,22 @@ impl AdStore {
         // T9 v1.0.5（2026-12-29）：①语速约束（brisk pace）+产品展示改手指遮挡小字只露Logo
         // T9 v1.1.0（2026-12-31 分镜编排层）：全片视觉基线 / 三章四镜 / continuity 契约链 / shot_no
         // T9 v1.2.0（2026-12-31 镜头逻辑审计）：①瘦身至 290 字（原 468 触发 560 截断）；补 transition_logic
-        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.3.0"]))?;
-        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0"]))?;
+        // T9 v1.3.0（2026-12-31 模板集审计）：定位改为「纯 AI 产品种草（无需实拍）」；视频槽 min 对齐渲染口径
+        self.seed_template(&t8, Some(&["1.0.0", "1.1.0", "1.1.1", "1.1.2", "1.1.3", "1.1.4", "1.1.5", "2.0.0", "2.0.1", "2.0.2", "2.0.3", "2.0.4", "2.0.5", "2.1.0", "2.1.1", "2.1.2", "2.2.0", "2.2.1", "2.2.2", "2.2.3", "2.2.4", "2.2.5", "2.2.6", "2.2.7", "2.2.8", "2.3.0", "3.0.0", "3.0.1", "3.1.0"]))?;
+        self.seed_template(&t9, Some(&["1.0.0", "1.0.1", "1.0.2", "1.0.3", "1.0.4", "1.0.5", "1.1.0", "1.2.0", "1.3.0", "1.4.0"]))?;
+        // 2026-12-31 P1.5：餐饮行业模板（复用四个叙事角色，行业包 restaurant）
+        for t in [
+            soma_core::workorder::rest_exp_ad_seed(),
+            soma_core::workorder::rest_visit_traffic_seed(),
+            soma_core::workorder::rest_space_tour_seed(),
+            // 2026-12-31 R8D：双菜品变体（一菜一句），新 id 不覆写 R8
+            soma_core::workorder::rest_space_tour_duo_seed(),
+            // 2026-12-31 R10：蒙太奇多菜快切（复刻 kuku 川菜类参考片），新 id
+            soma_core::workorder::rest_dish_montage_seed(),
+            soma_core::workorder::rest_info_explain_seed(),
+        ] {
+            self.seed_template(&t, None)?;
+        }
         Ok(())
     }
 
@@ -279,6 +306,74 @@ impl AdStore {
         Ok(())
     }
 
+    /// 播种内置行业包（P1.5）：按 id 插入；已存在但版本不同则覆盖
+    /// （2026-12-31 放开：包是纯元数据，不影响已有工作单生成，版本升级随重启生效）
+    fn seed_builtin_industry_packs(&self) -> Result<(), String> {
+        for p in soma_core::workorder::builtin_industry_packs_seed() {
+            let data = serde_json::to_string(&p).map_err(|e| e.to_string())?;
+            match self.get_industry_pack(&p.id)? {
+                Some(existing) if existing.version == p.version => continue,
+                Some(_) => {
+                    self.with_conn(|conn| {
+                        conn.execute(
+                            "UPDATE ad_industry_packs SET data = ?2, updated_at = ?3 WHERE id = ?1",
+                            rusqlite::params![p.id, data, now_iso()],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok(())
+                    })?;
+                    log::info!("内置行业包已升级: {} {}（{}）", p.id, p.version, p.industry);
+                }
+                None => {
+                    self.with_conn(|conn| {
+                        conn.execute(
+                            "INSERT INTO ad_industry_packs (id, data, updated_at) VALUES (?1, ?2, ?3)",
+                            rusqlite::params![p.id, data, now_iso()],
+                        )
+                        .map_err(|e| e.to_string())?;
+                        Ok(())
+                    })?;
+                    log::info!("内置行业包已播种: {} {}（{}）", p.id, p.version, p.industry);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 读取行业包
+    pub fn get_industry_pack(&self, id: &str) -> Result<Option<IndustryPack>, String> {
+        self.with_conn(|conn| {
+            let data: Option<String> = conn
+                .query_row(
+                    "SELECT data FROM ad_industry_packs WHERE id = ?1",
+                    rusqlite::params![id],
+                    |row| row.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    other => Err(other.to_string()),
+                })?;
+            Ok(data.and_then(|d| serde_json::from_str(&d).ok()))
+        })
+    }
+
+    /// 行业包列表
+    pub fn list_industry_packs(&self) -> Result<Vec<IndustryPack>, String> {
+        self.with_conn(|conn| {
+            let mut stmt = conn
+                .prepare("SELECT data FROM ad_industry_packs ORDER BY id")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(|e| e.to_string())?;
+            Ok(rows
+                .flatten()
+                .filter_map(|d| serde_json::from_str(&d).ok())
+                .collect())
+        })
+    }
+
     /// 播种内置台词库（2026-12-29，多模板版；2026-12-31 改为按 id 补种）
     ///
     /// - 逐条按 id 判断：库里没有才插入（保护后台增删改，用户改过的同 id 记录不覆盖）
@@ -303,6 +398,195 @@ impl AdStore {
         }
         self.migrate_t8_v3_preset_quality_line()?;
         self.migrate_t7_t9_copy_lines()?;
+        self.migrate_t1_preset_v140()?;
+        self.migrate_p0_copy_presets()?;
+        self.migrate_rest_v110_copy_presets()?;
+        self.purge_legacy_t8_presets()?;
+        Ok(())
+    }
+
+    /// P0 台词库迁移（2026-12-31）：补充叙事元数据 + 把第一人称体验句改为无体验默认套。
+    /// - 元数据按内置 id 覆盖（叙事角色/开头类型/体验要求/适配画面/状态），用户自建套不动
+    /// - 文案只替换「逐字段完全等于旧内置原文」的行，用户改过的不动
+    fn migrate_p0_copy_presets(&self) -> Result<(), String> {
+        type Meta<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+        let metas: &[(&str, Meta)] = &[
+            ("t1_preset_default", ("experience_ad", "need", "none", &["person_on_camera", "product_closeup"])),
+            ("t7_preset_hook_answer", ("visit_traffic", "need", "none", &["person_on_camera"])),
+            ("t7_preset_contrast", ("visit_traffic", "curiosity", "none", &["person_on_camera"])),
+            ("t7_preset_pain", ("visit_traffic", "detail", "none", &["person_on_camera"])),
+            ("t7_preset_store", ("visit_traffic", "scene", "none", &["person_on_camera"])),
+            ("t7_preset_overtime", ("visit_traffic", "scene", "real", &["person_on_camera"])),
+            ("t8_preset_avoid_pitfalls_v3", ("space_tour", "detail", "none", &["space", "product_closeup"])),
+            ("t9_preset_intro_default", ("info_explain", "need", "none", &["product_closeup"])),
+            ("t9_preset_intro_trial", ("info_explain", "detail", "none", &["product_closeup", "person_on_camera"])),
+            ("t9_preset_intro_pick", ("info_explain", "curiosity", "none", &["product_closeup"])),
+        ];
+        // (copy_key, 旧值候选, 新值)
+        let lines: &[(&str, &[&str], &str)] = &[
+            ("pain_hook", &["{pain_scene}？最近在试{product_name}，说说感受。", "{pain_point}？最近在试{product_name}，说说感受。", "{pain_scene}？先了解下{product_name}，看看合不合适。"], "{pain_point}？先了解下{product_name}，看看合不合适。"),
+            ("experience_copy", &["用下来和说的差不多，日常用着挺顺手。"], "用的时候按说明来就行，不需要太复杂的步骤。"),
+            ("friend_hook", &["你最近状态咋这么好？"], "想找地方护理，有推荐吗？"),
+            ("friend_hook", &["最近怎么一点都不累？"], "你刚才拿的是什么？"),
+            ("lead_reply", &["一直在用{product_name}，{care_focus}。"], "可以看看{product_name}，{care_focus}。"),
+            ("lead_reply", &["最近在用{product_name}，{care_focus}。"], "最近在了解{product_name}，{care_focus}。"),
+            ("lead_reply", &["最近也在用{product_name}，{care_focus}。"], "最近在了解的{product_name}，{care_focus}。"),
+            ("lead_reply", &["去店里用{product_name}，{care_focus}。"], "去店里了解{product_name}，{care_focus}。"),
+            ("lead_reply", &["睡前{product_name}伺候，{care_focus}。"], "下班也在用{product_name}，{care_focus}。"),
+            ("product_pitch", &["回购的第二瓶，{care_focus}。"], "它主打的正是{care_focus}。"),
+            ("product_pitch", &["日常就靠它，{care_focus}。"], "它主打{care_focus}，适合日常。"),
+            ("product_pitch", &["用了这么久，{care_focus}。"], "它主打{care_focus}。"),
+            ("product_pitch", &["用下来{care_focus}，挺舒服。"], "主打{care_focus}，质地看着清爽。"),
+            ("store_guide", &["有不清楚的，现场顾问会耐心答疑。"], "不清楚的，现场顾问会耐心答疑。"),
+            ("store_guide", &["第一次来，也能先体验再决定。"], "第一次来也能先体验再决定。"),
+            ("product_hook", &["最近在用的{product_name}，说说感受。"], "最近关注的{product_name}，说说它的情况。"),
+            ("product_hook", &["这瓶{product_name}，我用了挺久。"], "这瓶{product_name}，先看看它的信息。"),
+            ("product_scene", &["放在洗漱台上，顺手就拿。"], "放在洗漱台上，早晚都方便。"),
+            ("cta_copy", &["用着顺手，想试同款{cta_type}就行。"], "想试同款的{cta_type}就行。"),
+            ("cta_copy", &["心动的，{cta_type}了解下。"], "想试试的，{cta_type}了解下。"),
+            ("price_pitch", &["护理区也看了，说下价格。"], "这次价格{price_info}。"),
+        ];
+        for (id, (narrative, hook, evidence, visuals)) in metas {
+            if let Some(mut p) = self.get_copy_preset(id)? {
+                let mut changed = false;
+                if p.narrative_type.as_deref() != Some(*narrative) {
+                    p.narrative_type = Some((*narrative).to_string());
+                    changed = true;
+                }
+                if p.hook_type.as_deref() != Some(*hook) {
+                    p.hook_type = Some((*hook).to_string());
+                    changed = true;
+                }
+                if p.evidence_policy != *evidence {
+                    p.evidence_policy = (*evidence).to_string();
+                    changed = true;
+                }
+                if p.status != "active" {
+                    p.status = "active".to_string();
+                    changed = true;
+                }
+                let want: Vec<String> = visuals.iter().map(|v| v.to_string()).collect();
+                if p.visual_requirements != want {
+                    p.visual_requirements = want;
+                    changed = true;
+                }
+                for (key, olds, new) in lines {
+                    if let Some(cur) = p.values.get(*key) {
+                        if olds.iter().any(|o| o == cur) && cur != new {
+                            p.values.insert((*key).to_string(), (*new).to_string());
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    p.updated_at = now_iso();
+                    self.save_copy_preset(&p)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 餐饮台词库迁移（2026-12-31 R10 收尾整改）：
+    /// - cta_copy 短句化：「想X的{cta_type}就行」拼餐饮短选项会语病，改为「想X就{cta_type}」
+    /// - price_pitch 口径修正：「这次价格{price_info}」遇长事实会渲出病句，改为「{price_info}，明码标价」
+    /// - spread_copy 服务承诺规避：「随便点」改「看着就丰盛」
+    /// 只替换「逐字段完全等于旧内置原文」的行，用户改过的不动（与 migrate_p0_copy_presets 同规）。
+    fn migrate_rest_v110_copy_presets(&self) -> Result<(), String> {
+        // (preset_id, [(copy_key, 旧值候选, 新值)])
+        let table: &[(&str, &[(&str, &[&str], &str)])] = &[
+            ("rest_exp_default", &[("cta_copy", &["想试的{cta_type}就行，到店还能看看菜单。"], "想试就{cta_type}，到店看看菜单。")]),
+            ("rest_exp_curiosity", &[("cta_copy", &["想试的{cta_type}就行，到店还能看看菜单。"], "想试就{cta_type}，到店看看菜单。")]),
+            ("rest_visit_need", &[("cta_copy", &["想试的{cta_type}就行。"], "想试就{cta_type}。")]),
+            ("rest_visit_curiosity", &[("cta_copy", &["想试的{cta_type}就行。"], "想试就{cta_type}。")]),
+            ("rest_tour_detail", &[
+                ("price_pitch", &["这次价格{price_info}。"], "{price_info}，明码标价。"),
+                ("cta_copy", &["想了解的{cta_type}就行。"], "想吃就{cta_type}。"),
+            ]),
+            ("rest_tour_curiosity", &[
+                ("price_pitch", &["这次价格{price_info}。"], "{price_info}，明码标价。"),
+                ("cta_copy", &["想了解的{cta_type}就行。"], "想吃就{cta_type}。"),
+            ]),
+            ("rest_duo_detail", &[
+                ("price_pitch", &["这次价格{price_info}。"], "{price_info}，明码标价。"),
+                ("cta_copy", &["想了解的{cta_type}就行。"], "想吃就{cta_type}。"),
+            ]),
+            ("rest_duo_curiosity", &[
+                ("price_pitch", &["这次价格{price_info}。"], "{price_info}，明码标价。"),
+                ("cta_copy", &["想了解的{cta_type}就行。"], "想吃就{cta_type}。"),
+            ]),
+            ("rest_info_need", &[("cta_copy", &["想试的{cta_type}就行。"], "想尝就{cta_type}。")]),
+            ("rest_info_detail", &[("cta_copy", &["想试的{cta_type}就行。"], "想尝就{cta_type}。")]),
+            ("rest_montage_detail", &[
+                ("cta_copy", &["想吃的{cta_type}就行。"], "想吃就{cta_type}。"),
+                ("spread_copy", &["一桌硬菜，随便点。"], "一桌硬菜，看着就丰盛。"),
+            ]),
+            ("rest_montage_curiosity", &[
+                ("cta_copy", &["想吃的{cta_type}就行。"], "想吃就{cta_type}。"),
+                ("spread_copy", &["一桌硬菜，随便点。"], "一桌硬菜，看着就丰盛。"),
+            ]),
+        ];
+        for (id, lines) in table {
+            if let Some(mut p) = self.get_copy_preset(id)? {
+                let mut changed = false;
+                for (key, olds, new) in *lines {
+                    if let Some(cur) = p.values.get(*key) {
+                        if olds.iter().any(|o| o == cur) && cur != *new {
+                            p.values.insert((*key).to_string(), (*new).to_string());
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    p.updated_at = now_iso();
+                    self.save_copy_preset(&p)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 删除 T8 旧台词库（2026-12-31 模板集审计，用户确认可删）：
+    /// 当前模板 3 套 v2「未适配章节承接」+ 改名前的 t8_store_visit 3 套遗留数据。
+    /// 台词库只影响开单默认套与运营切换，删除不影响已有工作单的 copy_values。
+    fn purge_legacy_t8_presets(&self) -> Result<(), String> {
+        let legacy: &[&str] = &[
+            "t8_preset_avoid_pitfalls",
+            "t8_preset_price_hook",
+            "t8_preset_experience",
+            "t8_preset_visit_default",
+            "t8_preset_visit_cozy",
+            "t8_preset_visit_pro",
+        ];
+        for id in legacy {
+            if self.delete_copy_preset(id)? {
+                log::info!("已删除旧台词库 {}", id);
+            }
+        }
+        Ok(())
+    }
+
+    /// T1 默认台词库修正（2026-12-31 模板集审计）：产品/体验句去掉面膜硬编码，
+    /// 产品句改用 `{care_focus}`；只改完全匹配旧内置原文的行。
+    fn migrate_t1_preset_v140(&self) -> Result<(), String> {
+        for mut p in self.list_copy_presets("t1_product_ad")? {
+            let mut changed = false;
+            let pairs: &[(&str, &str, &str)] = &[
+                ("product_pitch", "这瓶{product_name}，膜布服帖，精华不黏腻。", "就是它，{care_focus}。"),
+                ("experience_copy", "敷的时候服帖，揭下来脸上水润，第二天上妆更服帖。", "用下来和说的差不多，日常用着挺顺手。"),
+            ];
+            for (k, old, new) in pairs {
+                if p.values.get(*k).map(|v| v.as_str()) == Some(*old) {
+                    p.values.insert((*k).to_string(), (*new).to_string());
+                    changed = true;
+                }
+            }
+            if changed {
+                p.updated_at = now_iso();
+                self.save_copy_preset(&p)?;
+                log::info!("T1 台词库 {} 已去面膜硬编码（v1.4.0）", p.id);
+            }
+        }
         Ok(())
     }
 
@@ -1074,6 +1358,14 @@ impl AdStore {
     }
 }
 
+/// 模板对应的行业包（P1.5）：按行业映射到内置包；没有匹配返回 None
+pub fn pack_for_template(template: &ScriptTemplate) -> Result<Option<IndustryPack>, String> {
+    match soma_core::workorder::pack_id_for_template(template) {
+        Some(pid) => with_ad_store(|s| s.get_industry_pack(&pid)),
+        None => Ok(None),
+    }
+}
+
 /// 取工作单生效模板（2026-12-29 用户拍板：活跃单跟随模板，已验收单冻结快照）
 ///
 /// - accepted（双签验收通过，终态）：用建单快照留痕，成片可追溯
@@ -1228,8 +1520,8 @@ mod tests {
         // 重复播种幂等：不重复、不覆盖用户改动
         store.seed_builtin_copy_presets().unwrap();
         assert_eq!(store.list_copy_presets("t7_store_traffic").unwrap().len(), 5);
-        // 2026-12-29 多模板播种：T9 3 套；T8 3+1 套（v3 章节承接默认套于 2026-12-31 补种）
-        assert_eq!(store.list_copy_presets("t8_beauty_visit").unwrap().len(), 4);
+        // 2026-12-31 P1：T8 保留 3 套（细节/好奇/场景，均章节承接）；T9 3 套
+        assert_eq!(store.list_copy_presets("t8_beauty_visit").unwrap().len(), 3);
         // v3 默认套生效且唯一默认
         let t8_presets = store.list_copy_presets("t8_beauty_visit").unwrap();
         assert_eq!(t8_presets.iter().filter(|p| p.is_default).count(), 1);
@@ -1272,7 +1564,7 @@ mod tests {
         store.seed_builtin_templates().unwrap();
         assert_eq!(
             store.get_template("t8_beauty_visit").unwrap().unwrap().version,
-            "3.0.0"
+            "3.2.0"
         );
         let _ = std::fs::remove_file(&path);
     }
@@ -1299,7 +1591,7 @@ mod tests {
             .get_template("t8_beauty_visit")
             .unwrap()
             .expect("T8 应存在");
-        assert_eq!(t8.version, "3.0.0");
+        assert_eq!(t8.version, "3.2.0");
         assert!(
             t8.segments[0].continuity_out.is_some(),
             "升级后①段应带 continuity_out"
